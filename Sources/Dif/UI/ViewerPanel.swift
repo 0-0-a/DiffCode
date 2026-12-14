@@ -237,6 +237,10 @@ private struct ViewerHeader: View {
             }
             Spacer(minLength: 8)
             if viewer.request != nil {
+                // Closes the file on screen (#87), as the terminal's × closes its tab.
+                IconButton(symbol: "xmark", help: store.tip(L("Close File", "关闭文件"), "view.closeFile"), size: 11) {
+                    store.closeViewerFile()
+                }
                 if viewer.loadMilliseconds > 0, shed < .counts {
                     // Load time, shown because being fast is the point.
                     Text(String(format: "%.0f ms", viewer.loadMilliseconds))

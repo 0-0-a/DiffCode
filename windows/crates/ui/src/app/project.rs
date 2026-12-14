@@ -196,6 +196,9 @@ pub struct Project {
     /// A file opened by its path (from the tree or a search) rather than picked in the Changes or Log list.
     /// The viewer keeps following it: a diff while it has local changes, the plain file otherwise.
     pub browsed_path: Option<String>,
+    /// The file on screen was closed with the × in the viewer's header (#87), on this tab: the viewer shows nothing,
+    /// rather than the list's first file, until a file is picked again (see `viewer_stays_closed`).
+    pub viewer_closed: Option<ProjectTab>,
 
     // Files.
     pub tree_selected_id: Option<String>,
@@ -337,6 +340,7 @@ impl Project {
             conflict_base: ConflictBase::Head,
             prefilled_message: None,
             browsed_path: None,
+            viewer_closed: None,
             tree_selected_id: None,
             tree_expanded: HashSet::new(),
             tree_filter: Default::default(),
@@ -464,6 +468,18 @@ impl Project {
         if self.polls {
             self.poll_due = true;
         }
+    }
+
+    /// Whether the viewer is still closed (#87): nothing has been picked since, on the tab it was closed on. Picking a
+    /// file anywhere, in a list, the tree or a search, or going to the other tab, ends it.
+    pub fn viewer_stays_closed(&self) -> bool {
+        self.viewer_closed == Some(self.tab)
+            && self.browsed_path.is_none()
+            && match self.tab {
+                ProjectTab::Changes if self.comparison.is_some() => self.compare_selected_id.is_none(),
+                ProjectTab::Changes => self.selected_change_id.is_none(),
+                ProjectTab::Log => self.selected_commit_file_id.is_none(),
+            }
     }
 
     // MARK: Commit ticks

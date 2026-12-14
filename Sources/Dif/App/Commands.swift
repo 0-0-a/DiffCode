@@ -196,6 +196,9 @@ extension AppStore {
                        group: .view) { [weak self] in self?.toggleViewer() },
             AppCommand(id: "view.maximize", title: L("Diff Only", "只看 diff"), symbol: "arrow.up.left.and.arrow.down.right",
                        group: .view, key: KeyLabel.function(12), modifiers: [.command, .shift]) { [weak self] in self?.toggleMaximizeViewer() },
+            // No key of its own: ⌘W closes the window or the terminal's tab. One can be given in Settings (#74).
+            AppCommand(id: "view.closeFile", title: L("Close File", "关闭文件"), symbol: "xmark", group: .view,
+                       isEnabled: { viewer.request != nil }) { [weak self] in self?.closeViewerFile() },
         ] + WindowLayout.Preset.allCases.map { preset in
             // Each floor plan (#43), by name: "Layout: Terminal Right".
             AppCommand(id: "view.layout.\(preset.rawValue)", title: L("Layout: ", "布局：") + preset.title,

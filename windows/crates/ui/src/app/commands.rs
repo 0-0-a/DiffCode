@@ -256,6 +256,9 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("view.viewer", l("Diff (Show/Hide)", "diff（显示 / 隐藏）"), Icon::DocumentText, View, |a| a.toggle_viewer()),
         Command::new("view.maximize", l("Diff Only", "只看 diff"), Icon::ArrowMaximize, View, |a| a.toggle_maximize_viewer())
             .key(F(12), CTRL_SHIFT),
+        // No key of its own, as on the Mac (where Cmd+W closes the window); in a terminal Ctrl+W takes back a word. One
+        // can be given in Settings (#74).
+        Command::new("view.closeFile", l("Close File", "关闭文件"), Icon::Dismiss, View, |a| a.close_viewer_file()),
         // Each floor plan (#43), by name: "Layout: Terminal Right".
         Command::new("view.layout.standard", layout_title(Preset::Standard), Icon::Window, View, |a| a.set_layout(Preset::Standard)),
         Command::new("view.layout.terminalBottom", layout_title(Preset::TerminalBottom), Icon::Window, View, |a| a.set_layout(Preset::TerminalBottom)),
@@ -437,6 +440,7 @@ fn terminal_keeps(key: Key, mods: Modifiers) -> bool {
 fn ready(app: &App, id: &str) -> bool {
     match id {
         "nav.nextTab" | "nav.prevTab" => app.uses_tabs(),
+        "view.closeFile" => app.viewer.request.is_some(),
         _ => true,
     }
 }

@@ -1596,6 +1596,14 @@ impl App {
             self.viewer.clear();
             return;
         };
+        // Closed with the header's × (#87): nothing until a file is picked again, not even the list's first one.
+        if let Some(p) = self.project_mut(id) {
+            if p.viewer_stays_closed() {
+                self.viewer.clear();
+                return;
+            }
+            p.viewer_closed = None;
+        }
         let head = self.project(id).and_then(|p| p.status.head_oid.clone());
         self.viewer.set_base_stamp(head.clone());
         let ignore_ws = self.settings.ignore_whitespace;
@@ -1982,6 +1990,32 @@ impl App {
         }
         self.browse(path.clone(), id, line);
         self.follow(&path, id);
+    }
+
+    /// The × in the viewer's header (#87): closes the file on screen, whether it was opened from the tree, a search or a
+    /// list. The viewer shows nothing until a file is picked again; the lists keep everything else as it was.
+    pub fn close_viewer_file(&mut self) {
+        let Some(id) = self.selected else { return };
+        if self.viewer.request.is_none() || !self.viewer.save_edits() {
+            return;
+        }
+        let Some(p) = self.project_mut(id) else { return };
+        // What had the file on screen picked lets go of it, so that picking it again opens it.
+        if let Some(path) = p.browsed_path.take() {
+            if p.tree_selected_id.as_deref() == Some(TreeRow::file_id(&path).as_str()) {
+                p.tree_selected_id = None;
+            }
+        }
+        match p.tab {
+            ProjectTab::Changes if p.comparison.is_some() => p.compare_selected_id = None,
+            ProjectTab::Changes => {
+                p.selected_change_id = None;
+                p.selected_change_ids.clear();
+            }
+            ProjectTab::Log => p.selected_commit_file_id = None,
+        }
+        p.viewer_closed = Some(p.tab);
+        self.viewer.clear();
     }
 
     fn browse(&mut self, path: String, id: ProjectId, line: Option<usize>) {
@@ -2967,4 +3001,72 @@ pub struct ProjectDrag {
     /// Where it would go now: before this project (None: the end of its part), and whether below the divider.
     pub before: Option<ProjectId>,
     pub aside: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(root: &Path, args: &[&str]) {
+        assert!(Command::new("git").args(args).current_dir(root).status().unwrap().success(), "git {args:?}");
+    }
+
+    /// The × in the viewer's header (#87): it closes the file on screen, and the viewer stays empty, even as the lists
+    /// are read again, until a file is picked again.
+    #[test]
+    fn the_viewer_stays_closed_until_a_file_is_picked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "Test Author"], &["config", "user.email", "test@example.com"],
+                     &["config", "commit.gpgsign", "false"]] {
+            git(&root, args);
+        }
+        std::fs::write(root.join("app.txt"), "x\n").unwrap();
+        std::fs::write(root.join("notes.md"), "# Notes\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "first"]);
+        std::fs::write(root.join("app.txt"), "changed\n").unwrap();
+
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let mut p = Project::new(1, root);
+        p.refresh();
+        app.projects = vec![p];
+        app.next_project_id = 2;
+        app.selected = Some(1);
+        for _ in 0..300 {
+            app.tick();
+            app.drain_events();
+            if app.projects[0].has_loaded && !app.projects[0].is_refreshing {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.sync_viewer();
+        assert_eq!(app.viewer.request.as_ref().map(|r| r.path.as_str()), Some("app.txt"), "the list's first change is on screen");
+
+        app.close_viewer_file();
+        assert!(app.viewer.request.is_none());
+        assert!(app.projects[0].selected_change_id.is_none());
+        app.sync_viewer();
+        assert!(app.viewer.request.is_none(), "reading the lists again does not bring the first change back");
+
+        // A file from the tree opens, and closing it leaves the viewer empty again.
+        app.browse("notes.md".into(), 1, None);
+        assert_eq!(app.viewer.request.as_ref().map(|r| r.path.as_str()), Some("notes.md"));
+        app.projects[0].tree_selected_id = Some(TreeRow::file_id("notes.md"));
+        app.close_viewer_file();
+        assert!(app.viewer.request.is_none() && app.projects[0].browsed_path.is_none());
+        assert!(app.projects[0].tree_selected_id.is_none(), "the tree's highlight goes with it");
+        app.sync_viewer();
+        assert!(app.viewer.request.is_none());
+
+        // Picking the change again opens it.
+        let first = app.projects[0].changes()[0].clone();
+        app.projects[0].selected_change_id = Some(ChangeRow::change_id(&first));
+        app.sync_viewer();
+        assert_eq!(app.viewer.request.as_ref().map(|r| r.path.as_str()), Some("app.txt"));
+        assert!(app.projects[0].viewer_closed.is_none());
+    }
 }

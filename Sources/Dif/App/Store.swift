@@ -861,6 +861,11 @@ final class AppStore {
             viewer.clear()
             return
         }
+        // Closed with the header's × (#87): nothing until a file is picked again, not even the list's first one.
+        if project.viewerClosed {
+            viewer.clear()
+            return
+        }
         viewer.setBaseStamp(project.status.headOID)
         if let path = project.browsedPath {
             let request = worktreeRequest(for: path, in: project)
@@ -1186,6 +1191,32 @@ final class AppStore {
         markInChanges(path, in: project)
         let sameFile = viewer.request?.path == path && viewer.request?.root == project.url
         viewer.open(worktreeRequest(for: path, in: project), line: line, preserveScroll: sameFile && line == nil)
+    }
+
+    /// The × in the viewer's header (#87): closes the file on screen, whether it was opened from the tree, a search or a
+    /// list. The viewer shows nothing until a file is picked again; the lists keep everything else as it was.
+    func closeViewerFile() {
+        guard let project = currentProject, viewer.request != nil, viewer.saveEdits() else { return }
+        viewerClosed(project)
+        viewer.clear()
+    }
+
+    /// What closing the viewer lets go of: what had the file on screen picked, so that picking it again opens it.
+    private func viewerClosed(_ project: Project) {
+        if let path = project.browsedPath, project.treeSelectedID == TreeRow.fileID(path) { project.treeSelectedID = nil }
+        project.browsedPath = nil
+        switch project.tab {
+        case .changes:
+            if project.comparison != nil {
+                project.compareSelectedID = nil
+            } else {
+                project.selectedChangeID = nil
+                project.selectedChangeIDs = []
+            }
+        case .log:
+            project.selectedCommitFileID = nil
+        }
+        project.viewerClosed = true
     }
 
     func noteRecent(_ project: Project, _ path: String) {

@@ -360,6 +360,20 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
             ui.tooltip(&hover, &l("Time to load, diff and highlight this file", "加载、比较并高亮这个文件所用的时间"));
             right -= t.s(6.0);
         }
+        // Closes the file on screen (#87), as the terminal's ✕ closes its tab.
+        if fits(right, 1.0) {
+            let r = next(&mut right);
+            let hover = ui.interact(Id::new("viewer-close"), r);
+            if hover.hovered {
+                ui.round(r, t.s(5.0), t.hover);
+            }
+            let g = t.s(10.0);
+            ui.icon(Icon::Dismiss, r.centered(Size::new(g, g)), if hover.hovered { t.text } else { t.text2 });
+            ui.tooltip(&hover, &app.tip(l("Close File", "关闭文件"), "view.closeFile"));
+            if hover.clicked {
+                app.close_viewer_file();
+            }
+        }
     }
 
     // The file, from the left.

@@ -103,10 +103,17 @@ final class Project: Identifiable {
     var icon: NSImage?
     @ObservationIgnored private var iconLooked = false
 
-    var tab: ProjectTab = .changes
+    var tab: ProjectTab = .changes {
+        didSet { if tab != oldValue { viewerClosed = false } }
+    }
+    /// The file on screen was closed with the × in the viewer's header (#87): the viewer shows nothing, rather than the
+    /// list's first file, until a file is picked again. Picking anything, in a list, the tree or a search, lets go of it.
+    var viewerClosed = false
 
     // Local changes
-    var selectedChangeID: String?
+    var selectedChangeID: String? {
+        didSet { if selectedChangeID != nil { viewerClosed = false } }
+    }
     /// Every selected row of the Changes list, for commands that act on several files. Includes `selectedChangeID`.
     var selectedChangeIDs: Set<String> = []
     var collapsed: Set<String> = []
@@ -153,7 +160,9 @@ final class Project: Identifiable {
 
     /// A file opened by its path (from the tree or a search) rather than picked in the Changes or Log list.
     /// The viewer keeps following it: a diff while it has local changes, the plain file otherwise.
-    var browsedPath: String?
+    var browsedPath: String? {
+        didSet { if browsedPath != nil { viewerClosed = false } }
+    }
 
     // Files
     var treeSelectedID: String?
@@ -203,7 +212,9 @@ final class Project: Identifiable {
     /// Several commits picked together (#72): for each file listed, the two commits its diff is between. nil while
     /// one commit is picked.
     var combined: [String: (after: String, before: String?)]?
-    var selectedCommitFileID: String?
+    var selectedCommitFileID: String? {
+        didSet { if selectedCommitFileID != nil { viewerClosed = false } }
+    }
     var commitCollapsed: Set<String> = []
 
     // History
@@ -216,7 +227,9 @@ final class Project: Identifiable {
     /// The Changes tab lists what differs from this commit instead of the local changes.
     var comparison: Comparison?
     var compareChanges: [FileChange] = []
-    var compareSelectedID: String?
+    var compareSelectedID: String? {
+        didSet { if compareSelectedID != nil { viewerClosed = false } }
+    }
     var compareCollapsed: Set<String> = []
     var isLoadingCompare = false
     var compareError: String?
