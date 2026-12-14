@@ -385,6 +385,19 @@ pub fn updatable_upstream<'a>(r: &'a GitRef, checked_out: &HashSet<String>) -> O
 }
 
 impl App {
+    /// The branch the graph's Pull brings up to date (#84): the local branch picked in its list when it is not the one
+    /// checked out and can follow its upstream without a checkout; None pulls the current branch.
+    pub fn graph_pull_target(&self) -> Option<GitRef> {
+        let g = &self.git_graph;
+        if g.selected_branch_ids.len() > 1 {
+            return None;
+        }
+        let name = g.selected_branch_id.as_deref()?.strip_prefix("ref:")?;
+        let r = g.refs.iter().find(|r| r.name == name)?;
+        updatable_upstream(r, &g.checked_out)?;
+        Some(r.clone())
+    }
+
     /// Called as the dropdown opens: reloads, since commits and branches may have moved since last time.
     fn prepare_git_graph(&mut self, id: ProjectId) {
         let Some(url) = self.project(id).map(|p| p.url.clone()) else { return };
@@ -871,6 +884,14 @@ impl App {
         }
         items.push(MenuItem::new(l("Copy Name", "复制名称"), move |app| app.copy_text(short)));
         items
+    }
+
+    /// Closes the Git graph, also one waiting under a question (#84): conflicts are resolved in the window.
+    pub fn close_git_graph(&mut self) {
+        self.graph_under_dialog = false;
+        if self.popup == Some(Popup::GitGraph) {
+            self.dismiss_popup(false);
+        }
     }
 
     /// The dropdown's Maximize / Restore button: over the whole window or under its branch, kept between launches.

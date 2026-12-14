@@ -51,6 +51,8 @@ struct GitGraphDropdown: View {
         let rest = width - (details.map { CGFloat($0) + 1 } ?? 0)
         let branches = Self.branchesWidth(chosen: store.settings.gitGraphBranchesWidth, panel: rest)
         VStack(spacing: 0) {
+            toolbar(model)
+            Rectangle().fill(Color.difHairline).frame(height: 1)
             HStack(spacing: 0) {
                 BranchList(model: model)
                     .frame(width: branches)
@@ -80,37 +82,45 @@ struct GitGraphDropdown: View {
                         .frame(width: details)
                 }
             }
-            Rectangle().fill(Color.difHairline).frame(height: 1)
-            HStack(spacing: 14) {
-                hint("↑↓", L("Select", "选择"))
-                hint("↩", L("Show in Log", "在历史中查看"))
-                hint("⇥", L("Branches ⇄ commits", "分支 ⇄ 提交"))
-                hint("Esc", L("Close", "关闭"))
-                Spacer()
-                if model.isLoading { ProgressView().controlSize(.small).scaleEffect(0.6) }
-                Text(summary(model))
-                    .font(.ui(size: 11))
-                    .foregroundStyle(Color.difText3)
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if let project = store.currentProject, project.id == model.projectID {
-                        RemoteButtons(project: project)
-                    }
-                    let maximized = store.settings.gitGraphMaximized
-                    Rectangle().fill(Color.difHairline).frame(width: 1, height: UI.s(16)).padding(.horizontal, 4)
-                    IconButton(symbol: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                               help: maximized ? L("Restore", "还原") : L("Maximize", "最大化"), size: 11) {
-                        store.toggleGitGraphMaximized()
-                    }
-                }
-                // The buttons first: otherwise the row shares its width out evenly and cuts their titles short
-                // while the space between the hints and the summary stays empty.
-                .layoutPriority(1)
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 8)
-            .frame(height: UI.s(34))
         }
+    }
+
+    /// Along the top (#84), as in other Git apps: Maximize, then Fetch, Pull and Push (or what is running), what the
+    /// graph shows, and on the right, while there is room, the keys that work in it.
+    private func toolbar(_ model: GitGraphModel) -> some View {
+        HStack(spacing: 4) {
+            let maximized = store.settings.gitGraphMaximized
+            IconButton(symbol: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                       help: maximized ? L("Restore", "还原") : L("Maximize", "最大化"), size: 11) {
+                store.toggleGitGraphMaximized()
+            }
+            Rectangle().fill(Color.difHairline).frame(width: 1, height: UI.s(16)).padding(.horizontal, 4)
+            if let project = store.currentProject, project.id == model.projectID {
+                // The buttons first: otherwise the row shares its width out evenly and cuts their titles short.
+                RemoteButtons(project: project, model: model)
+                    .layoutPriority(2)
+            }
+            Text(summary(model))
+                .font(.ui(size: 11))
+                .foregroundStyle(Color.difText3)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if model.isLoading { ProgressView().controlSize(.small).scaleEffect(0.6) }
+            Spacer(minLength: 16)
+            // The keys only while the summary still fits beside them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    hint("↑↓", L("Select", "选择"))
+                    hint("↩", L("Show in Log", "在历史中查看"))
+                    hint("⇥", L("Branches ⇄ commits", "分支 ⇄ 提交"))
+                    hint("Esc", L("Close", "关闭"))
+                }
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 14)
+        .frame(height: UI.s(34))
     }
 
     /// The branch list's width: the least it is dragged to, and what it has until it is.
@@ -174,14 +184,15 @@ struct GitGraphDropdown: View {
     }
 }
 
-/// Fetch, Pull and Push for the project whose graph is open; while one runs, what it is and a way to stop it.
+/// Fetch, Pull and Push for the project whose graph is open; while one runs, what it is and a way to stop it. A local
+/// branch picked in the list is the one Pull brings up to date, without a checkout (#84).
 private struct RemoteButtons: View {
     let project: Project
+    let model: GitGraphModel
     @Environment(AppStore.self) private var store
 
     var body: some View {
         HStack(spacing: 4) {
-            Rectangle().fill(Color.difHairline).frame(width: 1, height: UI.s(16)).padding(.horizontal, 4)
             if let activity = project.activity {
                 ProgressView().controlSize(.small).scaleEffect(0.6)
                 Text(activity).font(.ui(size: 11.5)).foregroundStyle(Color.difText2).lineLimit(1)
@@ -191,14 +202,24 @@ private struct RemoteButtons: View {
             } else {
                 FooterButton(symbol: "arrow.triangle.2.circlepath", title: L("Fetch", "获取"),
                              help: L("Fetch every remote’s branches", "获取所有远程的分支")) { store.fetch(in: project) }
-                FooterButton(symbol: "arrow.down", title: project.status.behind > 0 ? L("Pull \(project.status.behind)", "拉取 \(project.status.behind)") : L("Pull", "拉取"),
-                             help: L("Update the branch from its upstream", "从上游更新当前分支")) { store.pull(in: project) }
+                if let target = model.pullTarget {
+                    let name = target.shortName, upstream = target.upstream ?? ""
+                    FooterButton(symbol: "arrow.down",
+                                 title: target.behind > 0 ? L("Pull \(name) \(target.behind)", "拉取 \(name) \(target.behind)") : L("Pull \(name)", "拉取 \(name)"),
+                                 help: L("Bring \(name) up to \(upstream), without checking it out", "把 \(name) 更新到 \(upstream)，不用检出")) {
+                        store.updateBranch(target, in: project)
+                    }
+                } else {
+                    FooterButton(symbol: "arrow.down", title: project.status.behind > 0 ? L("Pull \(project.status.behind)", "拉取 \(project.status.behind)") : L("Pull", "拉取"),
+                                 help: L("Update the branch from its upstream", "从上游更新当前分支")) { store.pull(in: project) }
+                }
                 FooterButton(symbol: "arrow.up", title: project.status.ahead > 0 ? L("Push \(project.status.ahead)", "推送 \(project.status.ahead)") : L("Push", "推送"),
                              help: store.tip(L("Push the branch", "推送当前分支"), "git.push")) {
-                    store.dismissPopup(restoreFocus: false)
+                    // The push's list of commits comes up over the graph, which stays (#84).
                     store.push(in: project)
                 }
             }
+            Rectangle().fill(Color.difHairline).frame(width: 1, height: UI.s(16)).padding(.horizontal, 4)
         }
     }
 }

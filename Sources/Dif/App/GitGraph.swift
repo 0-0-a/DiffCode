@@ -595,6 +595,15 @@ final class GitGraphModel {
         return menu
     }
 
+    /// The branch the graph's Pull brings up to date (#84): the local branch picked in its list when it is not the one
+    /// checked out and can follow its upstream without a checkout; nil pulls the current branch.
+    var pullTarget: GitRef? {
+        guard selectedBranchIDs.count <= 1, let id = selectedBranchID, id.hasPrefix("ref:") else { return nil }
+        let name = String(id.dropFirst(4))
+        guard let ref = refs.first(where: { $0.name == name }), Self.updatableUpstream(ref, checkedOut: checkedOut) != nil else { return nil }
+        return ref
+    }
+
     /// The upstream a local branch can be brought up to without a checkout (`git fetch <remote> x:x`): one it follows
     /// that still exists, while no work tree has the branch checked out. Git refuses those; the one checked out here pulls.
     static func updatableUpstream(_ ref: GitRef, checkedOut: Set<String>) -> String? {
@@ -749,6 +758,16 @@ extension AppStore {
         }
         if selectedProjectID != project.id { select(project) }
         openGitGraph(for: project, anchor: anchor)
+    }
+
+    /// Closes the Git graph, also one waiting under a question (#84): conflicts are resolved in the window.
+    func closeGitGraph() {
+        if popup == .gitGraph {
+            dismissPopup(restoreFocus: false)
+        } else if graphUnderDialog {
+            graphUnderDialog = false
+            gitGraph.release()
+        }
     }
 
     private func openGitGraph(for project: Project, anchor: CGPoint?) {

@@ -222,6 +222,8 @@ pub struct Settings {
     pub network_proxy: Option<String>,
     /// The terminals were on screen when DiffCode last quit, so they come back with it (#40).
     pub terminal_visible: bool,
+    /// Every terminal tab open when DiffCode last quit, to open again (#88); None: saved by a version without them.
+    pub terminal_tabs: Option<Vec<SavedTerminalTab>>,
     /// Projects in the sidebar, in order, and the one selected.
     pub projects: Vec<PathBuf>,
     pub selected_project: Option<PathBuf>,
@@ -296,7 +298,17 @@ fn values<'a>(groups: &'a [(String, Vec<String>)], key: &str) -> &'a [String] {
 }
 
 /// What a window of one folder's repositories never writes.
-const MAIN_WINDOW_KEYS: [&str; 7] = ["project", "selectedProject", "collapsed", "group", "inactive", "inactiveFolded", "window"];
+const MAIN_WINDOW_KEYS: [&str; 9] =
+    ["project", "selectedProject", "collapsed", "group", "inactive", "inactiveFolded", "window", "terminalTab", "terminalTabsSaved"];
+
+/// A terminal tab to open again when DiffCode starts (#88): the project it belongs to (its folder; empty for a tab of
+/// the home folder), the folder it was opened in, and whether it was the one last used there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedTerminalTab {
+    pub project: String,
+    pub directory: PathBuf,
+    pub active: bool,
+}
 
 fn clamp(v: f32, (lo, hi): (f32, f32)) -> f32 {
     v.clamp(lo, hi)
@@ -346,6 +358,7 @@ impl Default for Settings {
             confirm_commit_push: true,
             network_proxy: None,
             terminal_visible: false,
+            terminal_tabs: None,
             inactive: Vec::new(),
             inactive_folded: false,
             project_tabs: false,
@@ -400,6 +413,16 @@ impl Settings {
                 "group" => s.groups.push(PathBuf::from(v)),
                 "inactive" => s.inactive.push(PathBuf::from(v)),
                 "recentAction" => s.recent_actions.push(v.to_string()),
+                "terminalTabsSaved" => {
+                    s.terminal_tabs.get_or_insert_with(Vec::new);
+                }
+                "terminalTab" => {
+                    let mut parts = v.splitn(3, '\t');
+                    if let (Some(active), Some(project), Some(directory)) = (parts.next(), parts.next(), parts.next()) {
+                        let tab = SavedTerminalTab { project: project.to_string(), directory: PathBuf::from(directory), active: active == "1" };
+                        s.terminal_tabs.get_or_insert_with(Vec::new).push(tab);
+                    }
+                }
                 "shortcut" => {
                     let (id, keys) = v.split_once(' ').unwrap_or((v, ""));
                     s.shortcuts.push((id.to_string(), keys.trim().to_string()));
@@ -595,6 +618,12 @@ impl Settings {
         put("prominentScrollbars", self.prominent_scrollbars.to_string());
         put("scrollIntoNextFile", self.scroll_into_next_file.to_string());
         put("terminalVisible", self.terminal_visible.to_string());
+        if let Some(tabs) = &self.terminal_tabs {
+            put("terminalTabsSaved", "true".to_string());
+            for tab in tabs {
+                put("terminalTab", format!("{}\t{}\t{}", if tab.active { "1" } else { "0" }, tab.project, tab.directory.display()));
+            }
+        }
         put("checkUpdates", self.check_updates.to_string());
         if let Some(v) = &self.skipped_update {
             put("skippedUpdate", v.clone());
@@ -893,6 +922,25 @@ mod tests {
         std::fs::write(&file, "colorScheme=\n").unwrap();
         assert_eq!(Settings::load(&file).scheme, "default");
         assert_eq!(Settings::load(&file).themes_dir(), Some(dir.path().join("themes")));
+    }
+
+    #[test]
+    fn terminal_tabs_are_kept_in_order_and_an_empty_list_is_told_from_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.ini");
+        let mut s = Settings::load(&file);
+        assert_eq!(s.terminal_tabs, None);
+        s.terminal_tabs = Some(Vec::new());
+        s.save();
+        assert_eq!(Settings::load(&file).terminal_tabs, Some(Vec::new()));
+        let tabs = vec![
+            SavedTerminalTab { project: "/work/shop".into(), directory: "/work/shop/app".into(), active: false },
+            SavedTerminalTab { project: "/work/shop".into(), directory: "/work/shop".into(), active: true },
+            SavedTerminalTab { project: String::new(), directory: "/home/test".into(), active: true },
+        ];
+        s.terminal_tabs = Some(tabs.clone());
+        s.save();
+        assert_eq!(Settings::load(&file).terminal_tabs, Some(tabs));
     }
 
     #[test]

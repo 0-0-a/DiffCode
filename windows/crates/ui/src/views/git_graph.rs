@@ -8,7 +8,7 @@ use super::components::{self, ListView, ViewState};
 use super::project_panel::{draw_change_row, labels_and_subject, CopiedText, RowClicks};
 use crate::app::change_tree;
 use crate::app::git_graph::{BranchRow, BranchRowKind, SEARCH_LIMIT};
-use crate::app::{ids, App, MenuItem, PlatformRequest};
+use crate::app::{ids, App, MenuItem, PlatformRequest, Popup};
 use crate::core::git::LogAuthor;
 use crate::core::history::{GitRef, GraphRow, RefKind, RefLabel, Span};
 use crate::core::lang::l;
@@ -89,7 +89,9 @@ pub fn git_graph(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
     ui.with_layer(layer::POPUP, |ui| {
         let window = ui.bounds();
         ui.fill(window, Color::BLACK.alpha(0.06));
-        if ui.block(Id::new("graph-back"), window).pressed {
+        // Under a question (#84) it only shows: the question has the keyboard and the mouse.
+        let active = app.popup == Some(Popup::GitGraph);
+        if ui.block(Id::new("graph-back"), window).pressed && active {
             app.dismiss_popup(true);
             return;
         }
@@ -103,14 +105,16 @@ pub fn git_graph(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
         // Escape closes from anywhere inside; a filter or the search clears itself first.
         let clears = (ui.has_focus(filter_id()) && !app.git_graph.branch_filter.text.is_empty())
             || (ui.has_focus(search_id()) && !app.git_graph.query.text.is_empty());
-        if ui.key().is_some_and(|(k, m)| k == Key::Escape && m.none()) && !clears {
+        if active && ui.key().is_some_and(|(k, m)| k == Key::Escape && m.none()) && !clears {
             ui.consume();
             app.dismiss_popup(true);
             return;
         }
 
-        let footer_h = t.s(34.0);
-        let body = Rect::new(rect.x, rect.y, rect.w, rect.h - footer_h - 1.0);
+        // The actions along the top (#84), the lists below.
+        let bar_h = t.s(34.0);
+        let bar = Rect::new(rect.x, rect.y, rect.w, bar_h);
+        let body = Rect::new(rect.x, bar.bottom() + 1.0, rect.w, rect.h - bar_h - 1.0);
         // The branch list as dragged (widths here are unscaled), the graph beside it, the commit details on the right
         // (#77) as dragged.
         let panel = rect.w / t.scale.max(0.5);
@@ -169,8 +173,8 @@ pub fn git_graph(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
         if ended {
             app.settings.save();
         }
-        ui.hline(rect.x, body.bottom(), rect.w, t.hairline);
-        footer(app, ui, Rect::new(rect.x, body.bottom() + 1.0, rect.w, footer_h));
+        ui.hline(rect.x, bar.bottom(), rect.w, t.hairline);
+        toolbar(app, ui, bar);
     });
 }
 
@@ -819,33 +823,20 @@ fn draw_lanes(ui: &mut Ui, row: &GraphRow, inset: f32, rect: Rect) {
 
 // MARK: - Footer
 
-fn footer(app: &mut App, ui: &mut Ui, rect: Rect) {
+/// Along the top (#84), as in other Git apps: Maximize, then Fetch, Pull and Push (or what is running), what the graph
+/// shows, and on the right, while there is room, the keys that work in it.
+fn toolbar(app: &mut App, ui: &mut Ui, rect: Rect) {
     let t = ui.theme;
     let cy = rect.center().y;
-    let mut x = rect.x + t.s(14.0);
-    for (keys, text) in [
-        ("↑↓", l("Select", "选择")),
-        ("Enter", l("Show in Log", "在历史中查看")),
-        ("Tab", l("Branches ⇄ commits", "分支 ⇄ 提交")),
-        ("Esc", l("Close", "关闭")),
-    ] {
-        let caps = components::key_caps(ui, x, cy, keys, 10.0);
-        let f = t.font(11.0);
-        let w = ui.text_width(&text, f).ceil();
-        ui.label_with(Rect::new(caps.right() + t.s(4.0), rect.y, w + 1.0, rect.h), &text, f, t.text3, Align::Left, Overflow::Clip);
-        x = caps.right() + t.s(4.0) + w + t.s(14.0);
-    }
-
-    // From the right: Maximize, then Fetch, Pull and Push (or what is running), the summary, the spinner.
     let s = t.s(24.0);
-    let button = Rect::new(rect.right() - t.s(8.0) - s, cy - s / 2.0, s, s);
+    let button = Rect::new(rect.x + t.s(8.0), cy - s / 2.0, s, s);
     let (icon, tip) = if app.settings.git_graph_maximized { (Icon::ArrowMinimize, l("Restore", "还原")) } else { (Icon::ArrowMaximize, l("Maximize", "最大化")) };
     if icon_button(ui, Id::new("graph-maximize"), button, icon, &tip, true, false).clicked {
         app.toggle_git_graph_maximized();
     }
-    let mut right = button.x - t.s(4.0);
-    ui.vline(right, cy - t.s(8.0), t.s(16.0), t.hairline);
-    right -= t.s(8.0);
+    let mut x = button.right() + t.s(4.0);
+    ui.vline(x, cy - t.s(8.0), t.s(16.0), t.hairline);
+    x += t.s(8.0);
     let current = app.selected.filter(|id| Some(*id) == app.git_graph.project);
     if let Some(id) = current {
         let (activity, cancellable, ahead, behind) = match app.project(id) {
@@ -853,33 +844,48 @@ fn footer(app: &mut App, ui: &mut Ui, rect: Rect) {
             None => (None, false, 0, 0),
         };
         if let Some(activity) = activity {
-            if cancellable && footer_button(ui, Id::new("graph-stop"), &mut right, cy, Icon::Dismiss, &l("Stop", "停止"), &l("Stop it", "停止")) {
-                app.cancel_activity(id);
-            }
+            components::spinner(ui, Point::new(x + t.s(6.0), cy), t.s(5.5), t.text3);
+            x += t.s(16.0);
             let f = t.font(11.5);
             let w = ui.text_width(&activity, f).ceil().min(t.s(220.0));
-            ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), &activity, f, t.text2, Align::Left, Overflow::Ellipsis);
-            right -= w + t.s(6.0);
-            components::spinner(ui, Point::new(right - t.s(6.0), cy), t.s(5.5), t.text3);
-            right -= t.s(16.0);
+            ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), &activity, f, t.text2, Align::Left, Overflow::Ellipsis);
+            x += w + t.s(6.0);
+            if cancellable && bar_button(ui, Id::new("graph-stop"), &mut x, cy, Icon::Dismiss, &l("Stop", "停止"), &l("Stop it", "停止")) {
+                app.cancel_activity(id);
+            }
         } else {
+            if bar_button(ui, Id::new("graph-fetch"), &mut x, cy, Icon::ArrowClockwise, &l("Fetch", "获取"), &l("Fetch every remote’s branches", "获取所有远程的分支")) {
+                app.fetch();
+            }
+            // A local branch picked in the list is the one pulled, without a checkout (#84).
+            let target = app.graph_pull_target();
+            let (pull, pull_tip) = match &target {
+                Some(r) => {
+                    let (name, upstream) = (r.short_name.as_str(), r.upstream.as_deref().unwrap_or_default());
+                    let count = r.behind;
+                    let title = if count > 0 { lf!("Pull {name} {count}", "拉取 {name} {count}") } else { lf!("Pull {name}", "拉取 {name}") };
+                    (title, lf!("Bring {name} up to {upstream}, without checking it out", "把 {name} 更新到 {upstream}，不用检出"))
+                }
+                None => (
+                    if behind > 0 { lf!("Pull {behind}", "拉取 {behind}") } else { l("Pull", "拉取") },
+                    l("Update the branch from its upstream", "从上游更新当前分支"),
+                ),
+            };
+            if bar_button(ui, Id::new("graph-pull"), &mut x, cy, Icon::ArrowDown, &pull, &pull_tip) {
+                match target {
+                    Some(r) => app.update_branch(r, id),
+                    None => app.pull(),
+                }
+            }
             let push = if ahead > 0 { lf!("Push {ahead}", "推送 {ahead}") } else { l("Push", "推送") };
-            if footer_button(ui, Id::new("graph-push"), &mut right, cy, Icon::ArrowUp, &push, &l("Push the branch (Ctrl+Shift+K)", "推送当前分支 (Ctrl+Shift+K)")) {
-                app.dismiss_popup(false);
+            if bar_button(ui, Id::new("graph-push"), &mut x, cy, Icon::ArrowUp, &push, &l("Push the branch (Ctrl+Shift+K)", "推送当前分支 (Ctrl+Shift+K)")) {
+                // The push's list of commits comes up over the graph, which stays (#84).
                 app.push();
                 return;
             }
-            let pull = if behind > 0 { lf!("Pull {behind}", "拉取 {behind}") } else { l("Pull", "拉取") };
-            if footer_button(ui, Id::new("graph-pull"), &mut right, cy, Icon::ArrowDown, &pull, &l("Update the branch from its upstream", "从上游更新当前分支")) {
-                app.pull();
-            }
-            if footer_button(ui, Id::new("graph-fetch"), &mut right, cy, Icon::ArrowClockwise, &l("Fetch", "获取"), &l("Fetch every remote’s branches", "获取所有远程的分支")) {
-                app.fetch();
-            }
         }
-        right -= t.s(4.0);
-        ui.vline(right, cy - t.s(8.0), t.s(16.0), t.hairline);
-        right -= t.s(8.0);
+        ui.vline(x, cy - t.s(8.0), t.s(16.0), t.hairline);
+        x += t.s(8.0);
     }
     let g = &app.git_graph;
     let scope = g.scope_title();
@@ -901,25 +907,46 @@ fn footer(app: &mut App, ui: &mut Ui, rect: Rect) {
         let count = if g.has_more { format!("{n}+") } else { n.to_string() };
         lf!("{scope} · {count} commits", "{scope} · {count} 个提交")
     };
+    let loading = g.is_loading;
+
+    // The keys, right-aligned, only when the summary still fits beside them.
+    let hints = [
+        ("↑↓", l("Select", "选择")),
+        ("Enter", l("Show in Log", "在历史中查看")),
+        ("Tab", l("Branches ⇄ commits", "分支 ⇄ 提交")),
+        ("Esc", l("Close", "关闭")),
+    ];
     let f = t.font(11.0);
-    let left_edge = x;
-    let w = ui.text_width(&summary, f).ceil().min((right - left_edge).max(0.0));
-    ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), &summary, f, t.text3, Align::Left, Overflow::Ellipsis);
-    right -= w + t.s(8.0);
-    if g.is_loading && right - left_edge > t.s(16.0) {
-        components::spinner(ui, Point::new(right - t.s(6.0), cy), t.s(5.5), t.text3);
+    let widths: Vec<(f32, f32)> = hints.iter().map(|(keys, text)| (components::key_caps_width(ui, keys, 10.0), ui.text_width(text, f).ceil())).collect();
+    let hints_w: f32 = widths.iter().map(|(c, w)| c + t.s(4.0) + w).sum::<f32>() + t.s(14.0) * (hints.len() as f32 - 1.0);
+    let summary_w = ui.text_width(&summary, f).ceil();
+    let right = rect.right() - t.s(14.0);
+    let mut summary_right = right;
+    if x + summary_w + t.s(24.0) + hints_w <= right {
+        let mut hx = right - hints_w;
+        summary_right = hx - t.s(16.0);
+        for ((keys, text), (_, w)) in hints.iter().zip(&widths) {
+            let caps = components::key_caps(ui, hx, cy, keys, 10.0);
+            ui.label_with(Rect::new(caps.right() + t.s(4.0), rect.y, w + 1.0, rect.h), text, f, t.text3, Align::Left, Overflow::Clip);
+            hx = caps.right() + t.s(4.0) + w + t.s(14.0);
+        }
+    }
+    let w = summary_w.min((summary_right - x).max(0.0));
+    ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), &summary, f, t.text3, Align::Left, Overflow::Ellipsis);
+    if loading && summary_right - (x + w) > t.s(16.0) {
+        components::spinner(ui, Point::new(x + w + t.s(12.0), cy), t.s(5.5), t.text3);
     }
 }
 
-/// A small text button in the footer, laid out right to left. Returns whether it was clicked.
-fn footer_button(ui: &mut Ui, id: Id, right: &mut f32, cy: f32, icon: Icon, title: &str, tip: &str) -> bool {
+/// A small text button in the toolbar, laid out left to right. Returns whether it was clicked.
+fn bar_button(ui: &mut Ui, id: Id, x: &mut f32, cy: f32, icon: Icon, title: &str, tip: &str) -> bool {
     let t = ui.theme;
     let f = t.font_w(11.5, Weight::Medium);
     let tw = ui.text_width(title, f).ceil();
     let is = t.s(10.0);
     let w = t.s(7.0) + is + t.s(4.0) + tw + t.s(7.0);
-    let r = Rect::new(*right - w, cy - t.s(11.0), w, t.s(22.0));
-    *right -= w + t.s(4.0);
+    let r = Rect::new(*x, cy - t.s(11.0), w, t.s(22.0));
+    *x += w + t.s(4.0);
     let hit = ui.interact(id, r);
     if hit.hovered {
         ui.round(r, t.s(5.0), t.hover);

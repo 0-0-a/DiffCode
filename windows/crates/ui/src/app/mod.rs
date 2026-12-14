@@ -287,6 +287,9 @@ pub struct App {
     /// Fetches every project's remotes now and then (#51).
     pub auto_fetch: auto_fetch::AutoFetch,
     pub popup: Option<Popup>,
+    /// A question was asked while the Git graph was open (#84): the graph stays under it, and comes back when it is
+    /// answered.
+    pub graph_under_dialog: bool,
     pub sidebar_visible: bool,
     pub list_visible: bool,
     /// The viewer's own switch (#43): hidden, the other parts share its room.
@@ -428,6 +431,7 @@ impl App {
             commit_details: HashMap::new(),
             auto_fetch: Default::default(),
             popup: None,
+            graph_under_dialog: false,
             sidebar_visible,
             list_visible,
             viewer_visible,
@@ -557,11 +561,26 @@ impl App {
         self.sync_viewer();
         // Without Git there is nothing to show; the panels make way for how to get it.
         self.git_missing = !git::is_available();
-        // The terminals were on screen when DiffCode last quit (#40): they come back, with a shell in the current
-        // project, as Alt+F12 would bring them; the keyboard stays where it is.
-        if self.settings.terminal_visible && !self.git_missing && self.has_terminal() {
-            if let Some(project) = self.selected {
-                self.open_terminal_with(project, None, false);
+        // The terminals were on screen when DiffCode last quit (#40): they come back, as Alt+F12 would bring them; the
+        // keyboard stays where it is. The main window's tabs from then open again, each project's the first time its
+        // terminal shows (#88); without them (saved by an older version), a shell in the current project.
+        if !self.git_missing && self.has_terminal() {
+            match self.settings.terminal_tabs.clone().filter(|_| self.single.is_none()) {
+                Some(tabs) => {
+                    self.terminals.pending_tabs = tabs;
+                    if self.settings.terminal_visible {
+                        self.terminals.visible = true;
+                        if let Some(project) = self.selected {
+                            self.restore_terminal_tabs(project);
+                        }
+                    }
+                }
+                None if self.settings.terminal_visible => {
+                    if let Some(project) = self.selected {
+                        self.open_terminal_with(project, None, false);
+                    }
+                }
+                None => {}
             }
         }
         // The main window looks for updates; one per folder would ask as often as there are windows.
@@ -2273,6 +2292,12 @@ impl App {
                 cancel(self);
             }
         }
+        // A question over the Git graph leaves it open beneath (#84); anything else takes its place.
+        if kind == Popup::Dialog {
+            self.graph_under_dialog |= self.popup == Some(Popup::GitGraph);
+        } else {
+            self.graph_under_dialog = false;
+        }
         self.menu = None;
         if kind == Popup::Settings {
             // Fonts installed since it was last open show too.
@@ -2293,10 +2318,16 @@ impl App {
             return;
         }
         let unanswered = if self.popup == Some(Popup::Dialog) { self.dialog.take() } else { None };
+        let back_to_graph = self.popup == Some(Popup::Dialog) && self.graph_under_dialog;
+        self.graph_under_dialog = false;
         self.dialog = None;
         self.keymap_recording = None;
         self.popup = None;
-        if restore_focus {
+        if back_to_graph {
+            // The graph the question was asked over is back, with the keyboard.
+            self.popup = Some(Popup::GitGraph);
+            self.focus_request = Some(ids::graph());
+        } else if restore_focus {
             match self.focus_before_popup {
                 Some(f) => self.focus_request = Some(f),
                 None => self.focus_after_hiding(),
@@ -2826,10 +2857,25 @@ impl Program for App {
         let file = self.viewer.request.as_ref().map(|r| crate::core::util::file_name(&r.path));
         let title = launch::window_title(file, self.current_project().map(|p| p.name.as_str()), self.single.as_ref());
         platform.set_title(&title);
-        // Remembered, so the terminals come back when DiffCode starts again (#40).
+        // A project whose terminal shows gets its tabs from last time (#88), whatever brought it on screen.
+        if self.terminals.visible {
+            if let Some(project) = self.selected {
+                if self.restore_terminal_tabs(project) {
+                    ui.request_repaint();
+                }
+            }
+        }
+        // Remembered, so the terminals come back when DiffCode starts again (#40), and the main window's tabs (#88).
         if !self.closing && self.terminals.visible != self.settings.terminal_visible {
             self.settings.terminal_visible = self.terminals.visible;
             self.settings.save();
+        }
+        if !self.closing && self.single.is_none() {
+            let tabs = Some(self.terminal_tabs_to_save());
+            if tabs != self.settings.terminal_tabs {
+                self.settings.terminal_tabs = tabs;
+                self.settings.save();
+            }
         }
         // And what else shows (#43).
         if !self.closing {
@@ -3068,5 +3114,34 @@ mod tests {
         app.sync_viewer();
         assert_eq!(app.viewer.request.as_ref().map(|r| r.path.as_str()), Some("app.txt"));
         assert!(app.projects[0].viewer_closed.is_none());
+    }
+
+    #[test]
+    fn a_question_over_the_git_graph_goes_back_to_it_unless_conflicts_close_it() {
+        use crate::app::dialog::{DialogRequest, DialogStyle};
+        use crate::icons::Icon;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let question = || DialogRequest::new(DialogStyle::Caution, Icon::Warning, "Push?", "Push");
+        app.present(Popup::GitGraph);
+        app.ask(question());
+        assert!(app.graph_under_dialog);
+        app.answer_dialog(true);
+        assert_eq!(app.popup, Some(Popup::GitGraph));
+        assert_eq!(app.focus_request, Some(ids::graph()));
+        app.ask(question());
+        app.answer_dialog(false);
+        assert_eq!(app.popup, Some(Popup::GitGraph), "cancelled, too");
+        // Conflicts are resolved in the window: the graph under the question goes, and the question stays.
+        app.ask(question());
+        app.close_git_graph();
+        assert_eq!(app.popup, Some(Popup::Dialog));
+        app.answer_dialog(true);
+        assert_eq!(app.popup, None);
+        // Another popup takes the graph's place for good.
+        app.present(Popup::GitGraph);
+        app.present(Popup::Settings);
+        app.dismiss_popup(true);
+        assert_eq!(app.popup, None);
     }
 }

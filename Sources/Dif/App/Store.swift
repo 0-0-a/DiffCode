@@ -57,6 +57,7 @@ final class AppStore {
         didSet {
             guard selectedProjectID != oldValue else { return }
             terminals.updatePolling()
+            terminals.projectChanged()
             // A project outside the group on screen was picked (a search, Quick Open): the group's list gives way.
             if let folder = selectedGroup, let project = currentProject, !isInGroup(project, folder) { selectedGroup = nil }
         }
@@ -94,6 +95,9 @@ final class AppStore {
     var gitMissing = false
     /// The question on screen, while `popup == .dialog`.
     var dialog: DialogRequest?
+    /// A question was asked while the Git graph was open (#84): the graph stays under it, and comes back when it is
+    /// answered.
+    var graphUnderDialog = false
     var dialogFocusToken = 4_000_000
     /// Where the Git graph drops down from (window coordinates, top left); nil puts it under the title bar.
     var gitGraphAnchor: CGPoint?
@@ -1353,17 +1357,28 @@ final class AppStore {
             dialog = nil
             request.onCancel()
         }
-        if popup == .gitGraph, kind != .gitGraph { gitGraph.release() }
+        // A question over the Git graph leaves it open beneath (#84); anything else takes its place.
+        if popup == .gitGraph || graphUnderDialog, kind != .gitGraph, kind != .dialog { gitGraph.release() }
+        if kind == .dialog {
+            if popup == .gitGraph { graphUnderDialog = true }
+        } else {
+            graphUnderDialog = false
+        }
         popup = kind
     }
 
     func dismissPopup(restoreFocus: Bool = true) {
         guard popup != nil else { return }
         let unanswered = popup == .dialog ? dialog : nil
+        let backToGraph = popup == .dialog && graphUnderDialog
+        graphUnderDialog = false
         if popup == .gitGraph { gitGraph.release() }
         dialog = nil
-        popup = nil
-        if restoreFocus {
+        popup = backToGraph ? .gitGraph : nil
+        if backToGraph {
+            // The graph the question was asked over is back, with the keyboard.
+            gitGraph.focusGraph()
+        } else if restoreFocus {
             if let responder = responderBeforePopup as? NSView, responder.window != nil {
                 window?.makeFirstResponder(responder)
             } else {
