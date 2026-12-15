@@ -477,7 +477,8 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
         return;
     };
     let loaded = g.details.as_ref().filter(|d| d.hash == commit.hash);
-    let message = loaded.map_or(commit.subject.clone(), |d| d.message.trim_end().to_string());
+    let raw = loaded.map_or_else(|| commit.subject.clone(), |d| d.message.trim_end().to_string());
+    let message = crate::commit_emoji::display(&raw);
     let files = loaded.map(|d| d.files.clone());
 
     // The message, laid out to the pane's width; then who, when, the hash, and what a merge joined.
@@ -539,7 +540,7 @@ fn details_pane(app: &mut App, vs: &mut ViewState, ui: &mut Ui, rect: Rect) {
     }
     if hit.secondary {
         let selected = field.text[field.selection()].to_string();
-        let all = field.text.clone();
+        let all = raw;
         let mut items = Vec::new();
         if !selected.is_empty() {
             items.push(MenuItem::new(l("Copy", "复制"), move |app| app.requests.push(PlatformRequest::Copy(selected.clone()))));

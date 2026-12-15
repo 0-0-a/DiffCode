@@ -138,12 +138,12 @@ private struct CommitCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(commit.subject.isEmpty ? commit.shortHash : commit.subject)
+            Text(commit.subject.isEmpty ? commit.shortHash : CommitEmoji.display(commit.subject))
                 .font(.ui(size: 12.5, weight: .semibold))
                 .foregroundStyle(Color.difText)
                 .fixedSize(horizontal: false, vertical: true)
             if !details.isEmpty {
-                Text(details)
+                Text(CommitEmoji.display(details))
                     .font(.ui(size: 12))
                     .foregroundStyle(Color.difText2)
                     .lineLimit(24)

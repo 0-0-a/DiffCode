@@ -1654,6 +1654,8 @@ pub fn labels_and_subject(ui: &mut Ui, refs: &[String], subject: &str, line: Rec
     let t = ui.theme;
     let font = t.font(12.5);
     let mut x = line.x;
+    let subject = crate::commit_emoji::display(subject);
+    let subject = subject.as_ref();
     let mut chips = Vec::new();
     if !refs.is_empty() {
         let kept = ui.text_width(subject, font).ceil().min(line.w / 2.0);
@@ -1782,7 +1784,8 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
         let max_w = (area.w - t.s(28.0)).max(10.0);
         style.max_width = Some(max_w);
         style.overflow = Overflow::Wrap;
-        let layout = ui.text_layout(message.trim_end(), style);
+        let shown = crate::commit_emoji::display(message.trim_end());
+        let layout = ui.text_layout(&shown, style);
         let text_h = layout.size().h;
         // The whole message. A short one takes the room it needs. A long one gets what the files below leave, but
         // half the panel at least, and scrolls there, fading at the foot so that it shows there is more. So many
@@ -1808,7 +1811,6 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
         // The message is text to select and copy from (#65): drawn by a read-only field, laid out as above, the whole
         // of it at its scrolled place so that the field itself never scrolls.
         let field_id = Id::new("commit-message-text").with(id);
-        let shown = message.trim_end().to_string();
         let mut field = app.project_mut(id).map(|p| std::mem::take(&mut p.commit_message_view)).unwrap_or_default();
         (field.multiline, field.read_only) = (true, true);
         if field.text != shown {
@@ -1840,7 +1842,7 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
         }
         if hit.secondary {
             let selected = field.text[field.selection()].to_string();
-            let all = field.text.clone();
+            let all = message.trim_end().to_string();
             let mut items = Vec::new();
             if !selected.is_empty() {
                 items.push(MenuItem::new(l("Copy", "复制"), move |app| app.requests.push(PlatformRequest::Copy(selected.clone()))));

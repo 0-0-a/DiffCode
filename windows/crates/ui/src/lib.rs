@@ -8,6 +8,7 @@
 pub mod app;
 pub mod avatars;
 pub mod canvas;
+mod commit_emoji;
 pub mod geom;
 pub mod icons;
 pub mod input;

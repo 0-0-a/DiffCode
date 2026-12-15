@@ -351,10 +351,11 @@ pub(crate) fn draw_commit_card(ui: &mut Ui, card: &CommitCard, anchor: Rect) {
             style.overflow = Overflow::Wrap;
             ui.text_layout(text, style)
         };
-        let title = wrapped(ui, if card.subject.is_empty() { &card.hash } else { &card.subject }, t.font_w(12.5, Weight::Semibold));
+        let subject = crate::commit_emoji::display(&card.subject);
+        let title = wrapped(ui, if card.subject.is_empty() { &card.hash } else { &subject }, t.font_w(12.5, Weight::Semibold));
         // At most 24 lines of the rest, as the Mac's card.
         let details: String = card.details.lines().take(24).collect::<Vec<_>>().join("\n");
-        let details = (!details.is_empty()).then(|| wrapped(ui, &details, t.font(12.0)));
+        let details = (!details.is_empty()).then(|| wrapped(ui, &crate::commit_emoji::display(&details), t.font(12.0)));
         let line = |ui: &mut Ui, text: &str, font: Font| {
             let mut style = TextStyle::new(font);
             style.max_width = Some(inner);

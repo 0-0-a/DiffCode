@@ -1270,7 +1270,7 @@ private struct CommitRowView: View {
         VStack(alignment: .leading, spacing: 3) {
             LabelsAndSubject(spacing: 5) {
                 if !commit.refs.isEmpty { RefLabels(refs: commit.refs, spacing: 5) }
-                Text(commit.subject)
+                Text(CommitEmoji.display(commit.subject))
                     .font(.ui(size: 12.5))
                     .foregroundStyle(Color.difText)
                     .lineLimit(1)
@@ -1425,7 +1425,7 @@ private struct CommitDetail: View {
                 let fullText = project.commitBody.isEmpty ? commit.subject : project.commitBody
                 let room = LogPanel.messageRoom(panel: height, fileRows: rows.count, chosen: store.settings.logMessageHeight)
                 VStack(alignment: .leading, spacing: 4) {
-                    CommitMessageView(fullText: fullText, room: room,
+                    CommitMessageView(fullText: CommitEmoji.display(fullText), room: room,
                                       wholeMessage: $wholeMessage, shownMessage: $shownMessage)
                         .id(commit.hash) // another commit's message starts at its top
                     HStack(spacing: 6) {

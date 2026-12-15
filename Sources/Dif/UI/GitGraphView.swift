@@ -472,7 +472,7 @@ private struct CommitDetailsPane: View {
 
     private func info(_ commit: Commit, message: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(message)
+            Text(CommitEmoji.display(message))
                 .font(.ui(size: 12.5))
                 .foregroundStyle(Color.difText)
                 .textSelection(.enabled)
@@ -617,7 +617,7 @@ private struct GraphRowView: View {
             HStack(spacing: 6) {
                 LabelsAndSubject(spacing: 8) {
                     if !commit.refs.isEmpty { RefLabels(refs: commit.refs, spacing: 8) }
-                    Text(commit.subject)
+                    Text(CommitEmoji.display(commit.subject))
                         .font(.ui(size: 12.5))
                         .foregroundStyle(Color.difText)
                         .lineLimit(1)
