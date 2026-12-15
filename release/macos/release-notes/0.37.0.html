@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>DiffCode 0.37.0</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 12px 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd, code { font: 12px ui-monospace, Menlo, monospace; }
+  hr { border: none; border-top: 1px solid rgba(128, 128, 128, 0.35); margin: 14px 0; }
+</style>
+</head>
+<body>
+<h2>DiffCode 0.37.0</h2>
+
+<h3>新功能</h3>
+<ul>
+  <li><b>浅色和深色可以分别选主题。</b>设置里新增「主题」页，比如白天用 Solarized、晚上用 Dracula，外观跟随系统时自动切换；导出时把两组合成一个主题文件。感谢 eee-du。</li>
+  <li><b>Git 树里有「最近分支」，每个分支显示更新时间。</b>最近检出过的 5 个本地分支单独一组，方便切回去；分支行尾显示最新提交的时间（如「3天前」），悬停看精确时间。感谢 lorenwan。</li>
+  <li><b>提交信息里的表情短码显示成表情。</b>如 <code>:bug:</code> 显示为 🐛、<code>:sparkles:</code> 显示为 ✨，提交历史、Git 树和悬停卡片里都一样；复制和 Git 操作仍用原文。感谢 gevikhn。</li>
+</ul>
+
+<h3>修复</h3>
+<ul>
+  <li><b>通过 SSH 打开 Windows 电脑上的仓库时，不再每次连接都运行那边的 <code>~/.bashrc</code>。</b>其中启动的程序（比如 Angular 的命令补全）以前每次都会在那台电脑上拉起一个占用约 100 MB 的进程。感谢 orzyyyy。</li>
+</ul>
+
+<hr>
+
+<h3>New</h3>
+<ul>
+  <li><b>Separate themes for light and dark.</b> A new Themes page in Settings: Solarized by day and Dracula by night, say, switching with the system's appearance; exporting writes both into one theme file. Thanks to eee-du.</li>
+  <li><b>Recent branches in the Git graph, and when each branch last changed.</b> The 5 local branches checked out last have a group of their own, to go back to them quickly; each branch shows the time of its newest commit ("3 days ago"), the exact time on hover. Thanks to lorenwan.</li>
+  <li><b>Emoji shortcodes in commit messages show as emoji.</b> <code>:bug:</code> as 🐛, <code>:sparkles:</code> as ✨, in the history, the Git graph and the hover cards; copying and every Git action keep the original text. Thanks to gevikhn.</li>
+</ul>
+
+<h3>Fixed</h3>
+<ul>
+  <li><b>A repository on a Windows computer opened over SSH no longer runs that computer's <code>~/.bashrc</code> for every connection.</b> A program it starts (Angular's completion, for one) used to start there each time, holding about 100 MB. Thanks to orzyyyy.</li>
+</ul>
+</body>
+</html>
