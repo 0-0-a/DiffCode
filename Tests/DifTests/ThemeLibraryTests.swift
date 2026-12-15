@@ -146,4 +146,16 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertFalse(library.reloadIfChanged())
         XCTAssertEqual(library.spec.dark[.window], 0x202020FF)
     }
+
+    /// The Themes page reads the folder again as it opens, off the main thread: a file copied in while DiffCode stayed in
+    /// front is listed, and the scheme in use stays.
+    func testThemesCopiedInAreListedWhenThePageOpens() async throws {
+        let library = ThemeLibrary(key: "default", folder: folder)
+        XCTAssertTrue(library.customThemes.isEmpty)
+        _ = try write(##"{"dark": {"ui.window": "#101010"}}"##, to: "Night.json", in: folder)
+        library.refreshCustomThemesInBackground()
+        for _ in 0..<200 where library.customThemes.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(library.customThemes.map(\.key), ["custom:Night"])
+        XCTAssertEqual(library.spec.name, BuiltinThemes.standard.name)
+    }
 }

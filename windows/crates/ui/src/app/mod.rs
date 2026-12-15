@@ -2300,8 +2300,9 @@ impl App {
         }
         self.menu = None;
         if kind == Popup::Settings {
-            // Fonts installed since it was last open show too.
+            // Fonts installed since it was last open show too, and theme files copied in while DiffCode stayed in front.
             self.font_choices = None;
+            self.themes.reload_if_changed();
         }
         // The popup takes the keyboard: the views are drawn before it, so the diff, a list or a terminal that kept it
         // would answer Escape (or take the digits typed for Go to Line) first. A dialog takes it as it draws.

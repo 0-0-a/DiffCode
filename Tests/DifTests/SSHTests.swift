@@ -327,4 +327,31 @@ final class SSHTests: XCTestCase {
         let afterDrop = try await SSH.run("echo fine", on: target)
         XCTAssertEqual(String(decoding: afterDrop.output, as: UTF8.self), "fine\n")
     }
+
+    /// On Unix a connection takes the PATH its login shell has, from `~/.profile` and the interactive `~/.bashrc` both
+    /// (where nvm and `~/.local/bin` go); a Windows computer's Git Bash keeps its own, so its `~/.bashrc` is not run for
+    /// every connection (#97).
+    func testTheLoginShellsPathIsTakenExceptOnGitBash() throws {
+        XCTAssertTrue(SSH.prelude.contains("case ${OSTYPE-} in\n  msys*|cygwin*) ;;\n  *) ( \"${SHELL:-/bin/sh}\" -ilc 'printenv PATH'"))
+        let home = root.appendingPathComponent("home")
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data(". ~/.profile\n. ~/.bashrc\n".utf8).write(to: home.appendingPathComponent(".bash_profile"))
+        try Data("PATH=\"$HOME/.local/bin:$PATH\"\n".utf8).write(to: home.appendingPathComponent(".profile"))
+        try Data("PATH=\"$HOME/nvm/bin:$PATH\"\n".utf8).write(to: home.appendingPathComponent(".bashrc"))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-s"]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin", "SHELL": "/bin/bash"]
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        input.fileHandleForWriting.write(Data((SSH.prelude + "\nprintf 'P=%s\\n' \"$PATH\"\nexit 0\n").utf8))
+        try input.fileHandleForWriting.close()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        let path = text.split(separator: "\n").first { $0.hasPrefix("P=") }.map { String($0.dropFirst(2)) } ?? ""
+        XCTAssertTrue(path.contains(home.path + "/.local/bin") && path.contains(home.path + "/nvm/bin"), text)
+    }
 }

@@ -1099,6 +1099,9 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
         if hit.clicked && !selected {
             app.settings_section = section;
             vs.scroll(Id::new("settings-scroll")).offset = 0.0;
+            if section == SettingsSection::Themes {
+                app.themes.reload_if_changed();
+            }
         }
     }
 

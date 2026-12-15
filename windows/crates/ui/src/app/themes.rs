@@ -317,4 +317,19 @@ mod tests {
         assert!(!current.reload_if_changed());
         assert_eq!(current.spec().dark[Slot::Window], 0x202020FF);
     }
+
+    /// A theme file copied into the folder is listed the next time the folder is read (Settings opening, the Themes
+    /// page, DiffCode coming back to the front), without being picked.
+    #[test]
+    fn a_theme_file_copied_in_is_listed_when_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        let mut current = Themes::load("default", "default", Some(&themes));
+        assert!(current.custom.is_empty());
+        std::fs::write(themes.join("Night.json"), "{\"dark\": {\"ui.window\": \"#101010\"}}").unwrap();
+        current.reload_if_changed();
+        assert_eq!(current.custom.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), ["custom:Night"]);
+        assert_eq!(current.light_key, "default");
+    }
 }

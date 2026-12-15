@@ -87,7 +87,20 @@ final class ThemeLibrary {
     }
 
     private func refreshCustomThemes() {
-        let themes = Self.customThemes(in: folder)
+        applyCustomThemes(Self.customThemes(in: folder))
+    }
+
+    /// Reads the themes folder again off the main thread, for the Themes page: a file copied in while DiffCode stayed
+    /// in front (from its own terminal, say) is listed too.
+    func refreshCustomThemesInBackground() {
+        let folder = folder
+        Task {
+            let themes = await Task.detached(priority: .userInitiated) { Self.customThemes(in: folder) }.value
+            applyCustomThemes(themes)
+        }
+    }
+
+    private func applyCustomThemes(_ themes: [CustomTheme]) {
         guard themes != customThemes else { return }
         customThemes = themes
         apply(resolve())

@@ -22,6 +22,7 @@ struct ThemesPage: View {
             .background(Color.difSidebar, in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(UI.s(18))
+        .onAppear { library.refreshCustomThemesInBackground() }
     }
 
     private func action(_ title: String, _ icon: String, _ perform: @escaping () -> Void) -> some View {

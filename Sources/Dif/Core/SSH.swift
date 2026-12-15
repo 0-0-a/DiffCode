@@ -358,16 +358,21 @@ enum SSH {
 
     /// Sent first on every connection: git's settings, a folder of its own for the outputs (gone with the
     /// connection), the PATH an interactive login shell has there (where git hooks find node and the like, as on this
-    /// Mac with #25; given up after a few seconds), and the helpers the commands below use.
+    /// Mac with #25; given up after a few seconds), and the helpers the commands below use. Not on a Windows computer's
+    /// Git Bash (`$OSTYPE` msys or cygwin): it starts with Windows' own PATH, and asking its login shell ran
+    /// `~/.bashrc` for every connection, with whatever programs that starts (#97).
     static let prelude = """
     unset CDPATH
     export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
     __dc_d=$(mktemp -d "${TMPDIR:-/tmp}/diffcode.XXXXXX" 2>/dev/null || mktemp -d) || exit 97
     trap 'rm -rf "$__dc_d"' EXIT
     trap 'exit 1' HUP INT TERM PIPE
-    ( "${SHELL:-/bin/sh}" -ilc 'printenv PATH' </dev/null >"$__dc_d/p" 2>/dev/null & __dc_k=$!; ( sleep 6; kill $__dc_k ) >/dev/null 2>&1 & wait $__dc_k ) >/dev/null 2>&1
-    __dc_p=$(tail -n 1 "$__dc_d/p" 2>/dev/null)
-    case $__dc_p in */*) PATH=$__dc_p; export PATH;; esac
+    case ${OSTYPE-} in
+      msys*|cygwin*) ;;
+      *) ( "${SHELL:-/bin/sh}" -ilc 'printenv PATH' </dev/null >"$__dc_d/p" 2>/dev/null & __dc_k=$!; ( sleep 6; kill $__dc_k ) >/dev/null 2>&1 & wait $__dc_k ) >/dev/null 2>&1
+         __dc_p=$(tail -n 1 "$__dc_d/p" 2>/dev/null)
+         case $__dc_p in */*) PATH=$__dc_p; export PATH;; esac;;
+    esac
     if [ "$(printf eA== | base64 -d 2>/dev/null)" = x ]; then __dc_b='base64 -d'; else __dc_b='base64 -D'; fi
     if stat -c %Y / >/dev/null 2>&1; then __dc_m='stat -c %Y'; else __dc_m='stat -f %m'; fi
     __dc_end() { __dc_s=$?; printf '\\n@@DC %s %s %s\\n' "$__dc_s" "$(wc -c <"$__dc_d/o" | tr -d ' ')" "$(wc -c <"$__dc_d/e" | tr -d ' ')"; cat "$__dc_d/o" "$__dc_d/e"; }

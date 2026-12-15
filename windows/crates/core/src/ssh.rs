@@ -566,23 +566,21 @@ fn ask(target: &Target, command: &str) -> Option<String> {
 pub const MAX_SESSIONS: usize = 3;
 
 /// Sent first on every connection: git's settings, a folder of its own for the outputs (gone with the connection),
-/// the PATH a login shell has there (where git hooks find node and the like; given up after a few seconds), and the
-/// helpers the commands use.
+/// the PATH an interactive login shell has there (where git hooks find node and the like; given up after a few
+/// seconds), and the helpers the commands use.
 ///
-/// The PATH probe asks the login shell with `--noprofile --norc`, so reading the PATH does not run the interactive
-/// startup files (`~/.bashrc` and the like). A shell that does not know those options leaves the probe empty and is
-/// asked again the old way. On a Windows Git Bash whose `~/.bashrc` starts programs (an editor's completion, say)
-/// every new connection otherwise starts them again: `ng completion script` was leaving node processes holding about
-/// 100 MB each while the probe ran.
+/// Not on a Windows computer's Git Bash (`$OSTYPE` msys or cygwin): there the PATH it starts with is Windows' own,
+/// which already has what git hooks run, and asking the login shell runs `~/.bashrc` for every connection. One whose
+/// `~/.bashrc` starts a program (Angular's `ng completion script`) had a node process of about 100 MB started each
+/// time (#97). On Unix the probe stays as it was: `-i` is what reads the `~/.bashrc` or `~/.zshrc` that a version
+/// manager such as nvm adds itself to, and `--noprofile` would skip `~/.profile` too.
 pub const PRELUDE: &str = r#"unset CDPATH
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat
 __dc_d=$(mktemp -d "${TMPDIR:-/tmp}/diffcode.XXXXXX" 2>/dev/null || mktemp -d) || exit 97
 trap 'rm -rf "$__dc_d"' EXIT
 trap 'exit 1' HUP INT TERM PIPE
-( "${SHELL:-/bin/sh}" --noprofile --norc -ilc 'printenv PATH' </dev/null >"$__dc_d/p" 2>/dev/null & __dc_k=$!; ( sleep 6; kill $__dc_k ) >/dev/null 2>&1 & wait $__dc_k ) >/dev/null 2>&1
-__dc_p=$(tail -n 1 "$__dc_d/p" 2>/dev/null)
-case $__dc_p in
-  */*) PATH=$__dc_p; export PATH;;
+case ${OSTYPE-} in
+  msys*|cygwin*) ;;
   *) ( "${SHELL:-/bin/sh}" -ilc 'printenv PATH' </dev/null >"$__dc_d/p" 2>/dev/null & __dc_k=$!; ( sleep 6; kill $__dc_k ) >/dev/null 2>&1 & wait $__dc_k ) >/dev/null 2>&1
      __dc_p=$(tail -n 1 "$__dc_d/p" 2>/dev/null)
      case $__dc_p in */*) PATH=$__dc_p; export PATH;; esac;;
@@ -1327,14 +1325,42 @@ pub(crate) mod tests {
         assert!(!sent.contains("{ "), "{sent}");
     }
 
-    /// The PATH a connection starts with is read without the interactive startup files: a Git Bash whose `~/.bashrc`
-    /// starts a program (such as Angular's completion) would start it for every connection. A shell that does not know
-    /// `--noprofile --norc` is asked again the old way, so its PATH is still found.
+    /// A Windows computer's Git Bash keeps the PATH it starts with, so its `~/.bashrc` (where a program such as Angular's
+    /// completion may start) is not run for every connection (#97); a Unix computer still gets its login shell's PATH.
     #[test]
-    fn the_login_path_is_read_without_interactive_startup_files() {
-        assert!(PRELUDE.contains("\"${SHELL:-/bin/sh}\" --noprofile --norc -ilc 'printenv PATH'"), "{PRELUDE}");
-        // The fallback in the `*)` arm is the plain interactive login shell.
-        assert!(PRELUDE.contains("*) ( \"${SHELL:-/bin/sh}\" -ilc 'printenv PATH'"), "{PRELUDE}");
+    fn the_login_path_is_asked_for_except_on_git_bash() {
+        assert!(PRELUDE.contains("case ${OSTYPE-} in\n  msys*|cygwin*) ;;\n  *) ( \"${SHELL:-/bin/sh}\" -ilc 'printenv PATH'"), "{PRELUDE}");
+    }
+
+    /// On Unix the PATH comes from the login shell's startup files, `~/.profile` and the interactive `~/.bashrc` both
+    /// (where nvm and `~/.local/bin` are added), as the shell there would have it. Run through a real shell.
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_login_shell_gives_its_path() {
+        use std::io::Write;
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".bash_profile"), ". ~/.profile\n. ~/.bashrc\n").unwrap();
+        std::fs::write(home.path().join(".profile"), "PATH=\"$HOME/.local/bin:$PATH\"\n").unwrap();
+        std::fs::write(home.path().join(".bashrc"), "PATH=\"$HOME/nvm/bin:$PATH\"\n").unwrap();
+        let mut shell = std::process::Command::new("/bin/sh")
+            .arg("-s")
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/bash")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = shell.stdin.take().unwrap();
+        input.write_all(PRELUDE.as_bytes()).unwrap();
+        input.write_all(b"printf 'P=%s\\n' \"$PATH\"\nexit 0\n").unwrap();
+        drop(input);
+        let out = String::from_utf8(shell.wait_with_output().unwrap().stdout).unwrap();
+        let path = out.lines().find_map(|line| line.strip_prefix("P=")).unwrap_or_default().to_string();
+        let home = home.path().to_string_lossy().into_owned();
+        assert!(path.contains(&format!("{home}/.local/bin")) && path.contains(&format!("{home}/nvm/bin")), "{out}");
     }
 
     #[test]
