@@ -238,20 +238,53 @@ final class DifTerminalView: TerminalView, @preconcurrency TerminalViewDelegate 
     /// What a trackpad has moved that does not yet add up to a whole line.
     private var wheelRemainder: CGFloat = 0
     private var wheelMonitor: Any?
+    private var keyMonitor: Any?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         matchBackingScale()
-        // SwiftTerm's own `scrollWheel` cannot be overridden from outside it, so the wheel is taken before it.
+        // SwiftTerm's own `scrollWheel` and `keyDown` cannot be overridden from outside it, so the wheel and the
+        // keys it gets wrong are taken before it.
         if window != nil, wheelMonitor == nil {
             wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 guard let self, self.wheel(event) else { return event }
                 return nil
             }
-        } else if window == nil, let wheelMonitor {
-            NSEvent.removeMonitor(wheelMonitor)
-            self.wheelMonitor = nil
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.window === self.window, self.window?.firstResponder === self,
+                      let bytes = Self.modifiedKey(event.charactersIgnoringModifiers, flags: event.modifierFlags,
+                                                   optionAsMeta: self.optionAsMetaKey) else { return event }
+                self.send(bytes)
+                return nil
+            }
+        } else if window == nil {
+            for monitor in [wheelMonitor, keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
+            wheelMonitor = nil
+            keyMonitor = nil
         }
+    }
+
+    /// An arrow key, Home or End with ⇧, ⌥ or ⌃, as xterm sends it (`ESC [1;<modifiers><key>`): how a program tells
+    /// ⇧← from ← (Codex answers its questions with ⇧←). SwiftTerm sent nothing for ⇧ with these keys, nothing for
+    /// ⌃↑ and ⌃↓, and a stray character for ⌥↑ and ⌥↓. ⌥← and ⌥→ stay with SwiftTerm, which moves by word
+    /// (`ESC b`, `ESC f`) as Terminal does; with ⌘ the keys are the app's. nil: not such a key.
+    static func modifiedKey(_ characters: String?, flags: NSEvent.ModifierFlags, optionAsMeta: Bool) -> [UInt8]? {
+        let flags = flags.intersection([.command, .shift, .option, .control])
+        guard !flags.isEmpty, !flags.contains(.command), let scalars = characters?.unicodeScalars,
+              scalars.count == 1, let scalar = scalars.first else { return nil }
+        let key: String
+        switch Int(scalar.value) {
+        case NSUpArrowFunctionKey: key = "A"
+        case NSDownArrowFunctionKey: key = "B"
+        case NSRightArrowFunctionKey: key = "C"
+        case NSLeftArrowFunctionKey: key = "D"
+        case NSHomeFunctionKey: key = "H"
+        case NSEndFunctionKey: key = "F"
+        default: return nil
+        }
+        if flags == .option, optionAsMeta, key == "C" || key == "D" { return nil }
+        let modifiers = 1 + (flags.contains(.shift) ? 1 : 0) + (flags.contains(.option) ? 2 : 0) + (flags.contains(.control) ? 4 : 0)
+        return Array("\u{1b}[1;\(modifiers)\(key)".utf8)
     }
 
     /// Scrolling, as other Mac terminals do it. A program that asked for the mouse gets the wheel as its buttons
