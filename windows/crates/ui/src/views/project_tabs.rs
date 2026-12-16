@@ -1,6 +1,6 @@
 //! The projects as tabs along the top of the window (#64): a row over every panel, with the caption buttons at its
-//! end. A tab shows its project's (or group's) changes and how far its branch is ahead or behind; its × takes it out of
-//! DiffCode. The less used are behind a button after the tabs, and every project, searched, behind the arrow.
+//! end. A tab shows its project's (or group's) changes over how far its branch is ahead or behind, small, at its end;
+//! its ×, on the tab on screen and the one under the pointer, takes it out of DiffCode. The less used are behind a button after the tabs, and every project, searched, behind the arrow.
 
 use super::components::{self, ViewState};
 use super::sidebar;
@@ -14,9 +14,9 @@ use crate::input::{Event, Key, MouseButton};
 use crate::paint::{Overflow, Weight};
 use crate::platform::Platform;
 use crate::ui::{layer, Align, Id, Ui};
-use crate::widgets::{badge, icon_button};
+use crate::widgets::icon_button;
 
-const LEAST: f32 = 112.0;
+const LEAST: f32 = 88.0;
 const MOST: f32 = 232.0;
 const GAP: f32 = 4.0;
 
@@ -82,26 +82,41 @@ fn look(app: &mut App, ui: &mut Ui, tab: &Tab) -> Look {
     }
 }
 
-fn badge_width(ui: &mut Ui, text: &str) -> f32 {
-    let t = ui.theme;
-    ui.text_width(text, t.font_w(11.0, Weight::Semibold)).max(t.s(8.0)) + t.s(10.0)
+fn count_font(ui: &Ui) -> crate::paint::Font {
+    ui.theme.font_w(10.0, Weight::Semibold)
 }
 
-/// How wide a tab is: what it holds, within bounds; the name gives way first.
+fn extras_font(ui: &Ui) -> crate::paint::Font {
+    ui.theme.font_w(9.5, Weight::Medium)
+}
+
+/// The width of the column at a tab's end: the changes over ahead and behind, or a warning.
+fn numbers_width(ui: &mut Ui, look: &Look) -> f32 {
+    if look.error.is_some() {
+        return ui.theme.s(13.0);
+    }
+    let mut w: f32 = 0.0;
+    if look.changes > 0 {
+        w = w.max(ui.text_width(&look.changes.to_string(), count_font(ui)).ceil());
+    }
+    if !look.extras.is_empty() {
+        w = w.max(ui.text_width(&look.extras, extras_font(ui)).ceil());
+    }
+    w
+}
+
+/// How wide a tab is: what it holds, within bounds; the name gives way first. The × has no room of its own (#64):
+/// shown, it takes its room from the name, as in Chrome.
 fn width(ui: &mut Ui, look: &Look, active: bool) -> f32 {
     let t = ui.theme;
     let mut w = t.s(10.0) + t.s(16.0) + t.s(7.0);
     let font = name_font(ui, active);
     w += ui.text_width(&look.name, font).ceil();
-    if !look.extras.is_empty() {
-        w += t.s(6.0) + ui.text_width(&look.extras, t.font_w(10.5, Weight::Medium)).ceil();
+    let numbers = numbers_width(ui, look);
+    if numbers > 0.0 {
+        w += t.s(7.0) + numbers;
     }
-    if look.error.is_some() {
-        w += t.s(6.0) + t.s(13.0);
-    } else if look.changes > 0 {
-        w += t.s(6.0) + badge_width(ui, &look.changes.to_string());
-    }
-    w += t.s(4.0) + t.s(18.0) + t.s(5.0);
+    w += t.s(9.0);
     w.clamp(t.s(LEAST), t.s(MOST))
 }
 
@@ -324,11 +339,13 @@ fn draw_tab(ui: &mut Ui, tab: &Tab, look: &Look, r: Rect, active: bool, dragged:
         ui.painter.fill_ellipse(dot.center(), d / 2.0, d / 2.0, Color::hex(if t.dark { 0xFF9F0A } else { 0xFF9500 }));
     }
 
-    // From the right: the ×, then the count (or a warning), then ahead and behind; the name takes what is left.
-    let close = Rect::new(pill.right() - t.s(5.0) - t.s(18.0), cy - t.s(9.0), t.s(18.0), t.s(18.0));
-    let mut right = close.x - t.s(4.0);
+    // From the right: the × on the tab on screen and the one under the pointer, then the changes over ahead and behind
+    // (or a warning); the name takes what is left.
+    let close = Rect::new(pill.right() - t.s(4.0) - t.s(18.0), cy - t.s(9.0), t.s(18.0), t.s(18.0));
+    let shows_close = active || hit.hovered || ui.is_hovered(Id::new("tab-close").with(&tab.key));
+    let mut right = if shows_close { close.x - t.s(2.0) } else { pill.right() - t.s(9.0) };
     let mut close_clicked = false;
-    if active || hit.hovered || ui.is_hovered(Id::new("tab-close").with(&tab.key)) {
+    if shows_close {
         let c = ui.interact(Id::new("tab-close").with(&tab.key), close);
         if c.hovered {
             ui.round(close, t.s(4.0), t.text.alpha(0.1));
@@ -348,16 +365,24 @@ fn draw_tab(ui: &mut Ui, tab: &Tab, look: &Look, r: Rect, active: bool, dragged:
         let hover = ui.interact(Id::new("tab-error").with(&tab.key), w.inset(-t.s(3.0)));
         ui.tooltip(&hover, message);
         right = w.x - t.s(6.0);
-    } else if look.changes > 0 {
-        let (fill, color) = if active { (t.accent, t.on_accent) } else { (t.chip, t.text2) };
-        let b = badge(ui, right, cy, &look.changes.to_string(), fill, color);
-        right = b.x - t.s(6.0);
-    }
-    if !look.extras.is_empty() {
-        let font = t.font_w(10.5, Weight::Medium);
-        let w = ui.text_width(&look.extras, font).ceil();
-        ui.label_with(Rect::new(right - w, pill.y, w + 1.0, pill.h), &look.extras, font, t.text2, Align::Left, Overflow::Clip);
-        right -= w + t.s(6.0);
+    } else {
+        // One above the other, small (#64); one alone is centred.
+        let w = numbers_width(ui, look);
+        if w > 0.0 {
+            let count = (look.changes > 0).then(|| look.changes.to_string());
+            let line = t.s(11.5);
+            let both = count.is_some() && !look.extras.is_empty();
+            let (top, bottom) = if both { (cy - line, cy) } else { (pill.y, pill.y) };
+            let h = if both { line } else { pill.h };
+            if let Some(count) = &count {
+                let color = if active { t.text } else { t.text2 };
+                ui.label_with(Rect::new(right - w, top, w + 1.0, h), count, count_font(ui), color, Align::Right, Overflow::Clip);
+            }
+            if !look.extras.is_empty() {
+                ui.label_with(Rect::new(right - w, bottom, w + 1.0, h), &look.extras, extras_font(ui), t.text2, Align::Right, Overflow::Clip);
+            }
+            right -= w + t.s(7.0);
+        }
     }
     let x = mark.right() + t.s(7.0);
     ui.label_with(Rect::new(x, pill.y, (right - x).max(0.0), pill.h), &look.name, name_font(ui, active), t.text, Align::Left, Overflow::Ellipsis);

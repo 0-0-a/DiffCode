@@ -96,7 +96,9 @@ enum DebugHooks {
                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                              clickCount: 0, pressure: 0) else { return [] }
         var lines: [String] = ["key=\(window.isKeyWindow) active=\(NSApp.isActive)"]
-        var view = content.hitTest(content.convert(location, from: nil))
+        // From the window's frame view: the title bar's own views (the project tabs) are outside the content view.
+        let root = content.superview ?? content
+        var view = root.hitTest(root.superview?.convert(location, from: nil) ?? location)
         while let current = view {
             for area in current.trackingAreas {
                 let inside = area.rect.contains(current.convert(location, from: nil)) || area.options.contains(.inVisibleRect)
@@ -111,7 +113,7 @@ enum DebugHooks {
                 }
                 if area.options.contains(.mouseMoved) { responder.mouseMoved(with: moved) }
             }
-            if current === content { break }
+            if current === root { break }
             view = current.superview
         }
         return lines

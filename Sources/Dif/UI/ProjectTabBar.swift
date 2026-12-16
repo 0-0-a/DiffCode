@@ -22,7 +22,8 @@ struct ProjectTabRow: NSViewRepresentable {
 }
 
 /// The projects as tabs along the top of the window (#64): the title bar's row, the traffic lights at its start. A tab
-/// shows its project's (or group's) changes and how far its branch is ahead or behind; its × takes it out of the app.
+/// shows its project's (or group's) changes over how far its branch is ahead or behind, small, at its end; its ×, on
+/// the tab on screen and the one under the pointer, takes it out of the app.
 /// The less used are behind a button after the tabs, and every project, searched, behind the arrow at the end.
 struct ProjectTabBar: View {
     @Environment(AppStore.self) private var store
@@ -205,8 +206,15 @@ private struct ProjectTabItem: View {
         let changes = tab.projects.reduce(0) { $0 + $1.changedFiles.count }
         let waiting = tab.projects.contains { store.terminals.needsAttention($0) }
         let project = self.project
+        let showsClose = isActive || hovering
         Button { store.pickTab(tab.key) } label: {
-            label(project, changes: changes, waiting: waiting)
+            // The tab is as wide as it is without the ×: shown, the × takes its room from the name, as in Chrome.
+            sized(content(project, changes: changes, waiting: waiting, closeRoom: false)).hidden()
+                .overlay { sized(content(project, changes: changes, waiting: waiting, closeRoom: showsClose)) }
+                .frame(height: UI.s(28))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isActive ? Color.difSelection : (hovering ? Color.difHover : Color.clear)))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) { closeButton(project).padding(.trailing, 5) }
@@ -216,7 +224,11 @@ private struct ProjectTabItem: View {
         .contextMenu { menu(project) }
     }
 
-    private func label(_ project: Project?, changes: Int, waiting: Bool) -> some View {
+    private func sized(_ content: some View) -> some View {
+        content.frame(minWidth: UI.s(88), maxWidth: UI.s(232))
+    }
+
+    private func content(_ project: Project?, changes: Int, waiting: Bool, closeRoom: Bool) -> some View {
         HStack(spacing: 7) {
             icon(project)
                 .overlay(alignment: .topTrailing) {
@@ -231,32 +243,38 @@ private struct ProjectTabItem: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
-            if let project, project.status.ahead > 0 || project.status.behind > 0 {
-                let extras = [project.status.ahead > 0 ? "↑\(project.status.ahead)" : nil,
-                              project.status.behind > 0 ? "↓\(project.status.behind)" : nil].compactMap { $0 }.joined(separator: " ")
-                Text(extras).font(.ui(size: 10.5, weight: .medium)).foregroundStyle(Color.difText2).fixedSize()
-            }
             if let message = project?.errorMessage {
                 Image(systemName: "exclamationmark.triangle.fill").font(.ui(size: 11)).foregroundStyle(.orange).help(message)
-            } else if changes > 0 {
-                Text("\(changes)")
-                    .font(.ui(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isActive ? Color.difOnAccent : Color.difText2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(isActive ? Color.difAccent : Color.difChip))
-                    .fixedSize()
+            } else {
+                numbers(project, changes: changes)
             }
             // The ×'s room: it lies over the tab, a button of its own.
-            Color.clear.frame(width: UI.s(16), height: UI.s(16))
+            if closeRoom { Color.clear.frame(width: UI.s(16), height: UI.s(16)).padding(.leading, -3) }
         }
         .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .frame(minWidth: UI.s(112), maxWidth: UI.s(232))
-        .frame(height: UI.s(28))
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(isActive ? Color.difSelection : (hovering ? Color.difHover : Color.clear)))
-        .contentShape(Rectangle())
+        .padding(.trailing, closeRoom ? 5 : 9)
+    }
+
+    /// The changes over how far the branch is ahead or behind, one above the other in a narrow column (#64); one alone
+    /// is centred.
+    @ViewBuilder private func numbers(_ project: Project?, changes: Int) -> some View {
+        let extras = project.map { p in
+            [p.status.ahead > 0 ? "↑\(p.status.ahead)" : nil, p.status.behind > 0 ? "↓\(p.status.behind)" : nil]
+                .compactMap { $0 }.joined(separator: " ")
+        } ?? ""
+        if changes > 0 || !extras.isEmpty {
+            VStack(alignment: .trailing, spacing: UI.s(-1)) {
+                if changes > 0 {
+                    Text("\(changes)")
+                        .font(.ui(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(isActive ? Color.difText : Color.difText2)
+                }
+                if !extras.isEmpty {
+                    Text(extras).font(.ui(size: 9.5, weight: .medium)).foregroundStyle(Color.difText2)
+                }
+            }
+            .fixedSize()
+        }
     }
 
     private func closeButton(_ project: Project?) -> some View {
