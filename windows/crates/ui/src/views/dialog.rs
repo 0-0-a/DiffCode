@@ -236,6 +236,19 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                         ui.label_with(Rect::new(right - lw, r.y, lw, r.h), kind.letter(), t.font_w(10.5, Weight::Bold), t.status(Some(kind)), Align::Center, Overflow::Clip);
                         right -= lw + t.s(4.0);
                     }
+                    // Its lines added and taken away (#96), right to left.
+                    if let Some((added, removed)) = item.lines {
+                        let font = t.font_w(11.0, Weight::Medium);
+                        for (n, sign, color) in [(removed, "\u{2212}", t.removed), (added, "+", t.added)] {
+                            if n == 0 {
+                                continue;
+                            }
+                            let text = format!("{sign}{n}");
+                            let w = ui.text_width(&text, font).ceil();
+                            ui.label_with(Rect::new(right - w, r.y, w + 1.0, r.h), &text, font, color, Align::Left, Overflow::Clip);
+                            right -= w + t.s(4.0);
+                        }
+                    }
                     let nx = if item.is_header { r.x } else { slot.right() + t.s(8.0) };
                     let font = t.font_w(12.5, if item.is_header { Weight::Semibold } else { Weight::Medium });
                     let nw = ui.text_width(&item.title, font).ceil().min((right - nx).max(0.0));

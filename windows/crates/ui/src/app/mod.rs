@@ -26,6 +26,7 @@ pub mod partial;
 pub mod project;
 pub mod project_tabs;
 pub mod project_tree;
+pub mod push_review;
 pub mod ref_actions;
 pub mod remote_actions;
 pub mod search;

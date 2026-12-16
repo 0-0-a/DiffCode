@@ -59,6 +59,8 @@ struct LogRange: Equatable {
     var excludeTitle: String
     /// Which side of the comparison this is: its newer side (HEAD, or the later commit) or the side compared with.
     var newerSide: Bool
+    /// Said over the list in place of "Commits only on …": what a push sends (#96).
+    var heading: String?
 
     var revisions: [String] { [include, "^" + exclude] }
 }

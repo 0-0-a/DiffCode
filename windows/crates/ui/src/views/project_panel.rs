@@ -1356,15 +1356,17 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
     }
     let Some(p) = app.project(id) else { return };
     if let Some(range) = p.log_range.clone() {
-        // The Log lists one side of a comparison (#37): which, the two sides to switch between, ✕ back to HEAD's.
-        let bar = area.take_top(t.s(62.0)).inset_by(t.s(8.0), t.s(6.0), t.s(8.0), 0.0);
+        // The Log lists one side of a comparison (#37): which, the two sides to switch between, ✕ back to HEAD's. What a
+        // push sends (#96) has no sides to switch between.
+        let pills = app.project(id).and_then(|p| Some((p.comparison_sides()?, p.compare_counts?))).filter(|_| range.heading.is_none());
+        let bar = area.take_top(t.s(if pills.is_some() { 62.0 } else { 34.0 })).inset_by(t.s(8.0), t.s(6.0), t.s(8.0), 0.0);
         ui.round(bar, t.s(8.0), t.selection);
         let s = t.s(11.0);
         let x = bar.x + t.s(10.0);
         ui.icon(Icon::ArrowSwap, Rect::new(x, bar.y + t.s(8.0), s, s), t.accent);
         let close = Rect::new(bar.right() - t.s(24.0), bar.y + t.s(5.0), t.s(16.0), t.s(16.0));
         let (inc, exc) = (&range.include_title, &range.exclude_title);
-        let headline = lf!("Commits only on {inc}, not on {exc}", "只在 {inc} 上、不在 {exc} 上的提交");
+        let headline = range.heading.clone().unwrap_or_else(|| lf!("Commits only on {inc}, not on {exc}", "只在 {inc} 上、不在 {exc} 上的提交"));
         let tx = x + s + t.s(6.0);
         ui.label_with(Rect::new(tx, bar.y + t.s(4.0), (close.x - t.s(4.0) - tx).max(0.0), t.s(18.0)), &headline, t.font_w(11.5, Weight::Medium), t.accent, Align::Left, Overflow::EllipsisMiddle);
         let c = ui.interact(Id::new("range-close"), close);
@@ -1377,7 +1379,6 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
             app.end_comparison_commits(id);
             return;
         }
-        let pills = app.project(id).and_then(|p| Some((p.comparison_sides()?, p.compare_counts?)));
         if let Some((sides, counts)) = pills {
             let row = Rect::new(x, bar.y + t.s(28.0), bar.w - t.s(20.0), t.s(22.0));
             if let Some(newer) = count_pills(ui, "range-pill", row, &sides, counts, Some(range.newer_side)) {

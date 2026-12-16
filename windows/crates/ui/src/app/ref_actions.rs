@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::dialog::{DialogItem, DialogOption, DialogRequest, DialogStyle};
+use super::dialog::{DialogOption, DialogRequest, DialogStyle};
 use super::project::ProjectId;
 use super::{App, PlatformRequest};
 use crate::core::git::Commit;
@@ -242,6 +242,8 @@ impl App {
             /// The remote and the branch there, and whether that is the upstream it follows.
             target: Option<(String, String, bool)>,
             commits: Vec<Commit>,
+            /// What the commits change (#96), for the dialog.
+            files: Vec<crate::core::git::FileChange>,
         }
         let (full, local, upstream, gone) = (r.name.clone(), r.short_name.clone(), r.upstream.clone(), r.upstream_gone);
         self.jobs.spawn(
@@ -257,7 +259,12 @@ impl App {
                     Some((rm, _, false)) => history_edits::commits(&[&full, "--not", &format!("--remotes={rm}")], &url, 50),
                     None => Vec::new(),
                 };
-                Plan { remotes, target, commits }
+                let base = match &target {
+                    Some((rm, b, true)) => Some(format!("refs/remotes/{rm}/{b}")),
+                    _ => None,
+                };
+                let files = super::push_review::pushed_files(&commits, base.as_deref(), &full, &url);
+                Plan { remotes, target, commits, files }
             },
             move |app: &mut App, plan: Plan| {
                 let local = r.short_name.clone();
@@ -295,13 +302,10 @@ impl App {
                         "如果 {destination} 还不存在，会创建它；此后 {local} 跟踪它。"
                     ));
                 }
-                request.items = plan
-                    .commits
-                    .iter()
-                    .take(6)
-                    .map(|c| DialogItem { title: c.subject.clone(), detail: c.short_hash(), kind: None, icon: Some(Icon::Circle), ..Default::default() })
-                    .collect();
-                request.hidden_count = n.saturating_sub(6);
+                // The commits and the files they change (#96), and a way to look at the changes in the Log first.
+                let base = follows.then(|| format!("refs/remotes/{destination}"));
+                let pushed = super::push_review::PushedCommits::new(&plan.commits, &r.name, base.as_deref(), &local, &destination);
+                app.offer_push_review(&mut request, &plan.commits, &plan.files, pushed, id);
                 let request = request.confirm(move |app| {
                     let (l2, rm, b) = (local.clone(), remote_name.clone(), branch.clone());
                     app.run_activity(
@@ -310,6 +314,9 @@ impl App {
                         id,
                         move |dir, cancel| ref_edits::push_branch(&l2, &rm, &b, !follows, dir, Some(cancel)),
                         move |app, result| {
+                            if result.is_ok() {
+                                app.end_pushed_commits(id);
+                            }
                             app.after_branches_changed(id);
                             match result {
                                 Ok(()) => app.show_toast(lf!("Pushed {local} to {destination}", "已把 {local} 推送到 {destination}")),

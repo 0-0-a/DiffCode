@@ -202,12 +202,24 @@ extension AppStore {
                 request.message = L("\(destination) is created if it does not exist yet, and \(local) follows it from now on.",
                                     "如果 \(destination) 还不存在，会创建它；此后 \(local) 跟踪它。")
             }
-            request.items = commits.prefix(6).map { DialogRequest.Item(title: $0.subject, detail: $0.shortHash, symbol: "smallcircle.filled.circle") }
-            request.hiddenCount = max(0, commits.count - 6)
+            // The commits and the files they change (#96), and a way to look at the changes in the Log first.
+            if !commits.isEmpty {
+                let base = upstream == nil ? nil : "refs/remotes/\(destination)"
+                let list = await self.pushItems(commits, base: base, head: ref.name, in: project)
+                request.items = list.items
+                request.hiddenCount = list.hidden
+                request.width = 520
+                request.alternateTitle = L("View Changes", "查看改动")
+                request.onAlternate = { [weak self] in
+                    self?.showPushedCommits(commits.map(\.hash), include: ref.name, exclude: base ?? commits.last?.parents.first,
+                                           includeTitle: local, excludeTitle: destination, in: project)
+                }
+            }
             request.onConfirm = { [weak self] in
                 self?.runActivity(L("Pushing \(local)…", "正在推送 \(local)…"), cancellable: true, in: project) { [weak self] in
                     do {
                         try await Git.pushBranch(local, to: target.0, as: target.1, setUpstream: upstream == nil, in: root)
+                        self?.endPushedCommits(in: project)
                         self?.afterBranchesChanged(project)
                         self?.showToast(L("Pushed \(local) to \(destination)", "已把 \(local) 推送到 \(destination)"))
                     } catch is CancellationError {

@@ -26,6 +26,8 @@ pub struct DialogItem {
     pub is_header: bool,
     /// Buttons at the line's end. One closes the dialog and goes to `on_item_action`.
     pub actions: Vec<DialogItemAction>,
+    /// A file's lines added and taken away, before its letter (#96).
+    pub lines: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]

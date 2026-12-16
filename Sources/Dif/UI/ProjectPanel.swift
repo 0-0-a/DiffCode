@@ -697,8 +697,8 @@ private struct ComparisonCommitsBar: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.left.arrow.right").font(.ui(size: 9.5, weight: .semibold))
-                Text(L("Commits only on \(range.includeTitle), not on \(range.excludeTitle)",
-                       "只在 \(range.includeTitle) 上、不在 \(range.excludeTitle) 上的提交"))
+                Text(range.heading ?? L("Commits only on \(range.includeTitle), not on \(range.excludeTitle)",
+                                        "只在 \(range.includeTitle) 上、不在 \(range.excludeTitle) 上的提交"))
                     .font(.ui(size: 11.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)

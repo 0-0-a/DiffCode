@@ -434,8 +434,19 @@ extension AppStore {
                     : L("\(target) does not exist yet: it is created, and \(branch) follows it from now on.",
                         "\(target) 还不存在：将创建它，此后 \(branch) 跟踪它。")
             }
-            request.items = commits.prefix(6).map { DialogRequest.Item(title: $0.subject, detail: $0.shortHash, symbol: "smallcircle.filled.circle") }
-            request.hiddenCount = max(0, commits.count - 6)
+            // The commits and the files they change (#96), and a way to look at the changes in the Log first.
+            if !commits.isEmpty {
+                let base = upstream == nil ? nil : "@{upstream}"
+                let list = await self.pushItems(commits, base: base, head: "HEAD", in: project)
+                request.items = list.items
+                request.hiddenCount = list.hidden
+                request.width = 520
+                request.alternateTitle = L("View Changes", "查看改动")
+                request.onAlternate = { [weak self] in
+                    self?.showPushedCommits(commits.map(\.hash), include: "HEAD", exclude: base ?? commits.last?.parents.first,
+                                           includeTitle: branch, excludeTitle: target, in: project)
+                }
+            }
             request.onConfirm = { [weak self] in
                 self?.performPush(branch: branch, remote: remote, target: target, count: commits.count, in: project)
             }
@@ -503,6 +514,7 @@ extension AppStore {
             do {
                 try await Git.push(branch: branch, setUpstreamTo: remote, in: project.url)
                 guard let self else { return }
+                self.endPushedCommits(in: project)
                 self.afterBranchesChanged(project)
                 if count == 0 {
                     self.showToast(L("Pushed \(branch) to \(target)", "已推送 \(branch) 到 \(target)"))

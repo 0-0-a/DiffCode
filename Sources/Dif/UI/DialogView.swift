@@ -288,6 +288,14 @@ private struct ItemRow: View {
                 .lineLimit(1)
                 .truncationMode(item.truncatesMiddle ? .middle : .head)
             Spacer(minLength: 4)
+            if let lines = item.lines {
+                HStack(spacing: 4) {
+                    if lines.added > 0 { Text("+\(lines.added)").foregroundStyle(Color.difAdded) }
+                    if lines.removed > 0 { Text("−\(lines.removed)").foregroundStyle(Color.difRemoved) }
+                }
+                .font(.ui(size: 11, weight: .medium, design: .rounded))
+                .fixedSize()
+            }
             if let kind = item.kind {
                 Text(kind.letter)
                     .font(.ui(size: 10.5, weight: .bold, design: .rounded))

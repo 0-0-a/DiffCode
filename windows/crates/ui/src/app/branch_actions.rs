@@ -584,6 +584,8 @@ impl App {
             incoming: Vec<Commit>,
             protected: bool,
             expected: Option<String>,
+            /// What the commits change (#96), for the dialog.
+            files: Vec<crate::core::git::FileChange>,
         }
         let b = branch.clone();
         let up = upstream.clone();
@@ -600,7 +602,7 @@ impl App {
                 } else {
                     None
                 };
-                let mut plan = Plan { remotes, remote, commits: Vec::new(), incoming: Vec::new(), protected: true, expected: None };
+                let mut plan = Plan { remotes, remote, commits: Vec::new(), incoming: Vec::new(), protected: true, expected: None, files: Vec::new() };
                 if up.is_none() && plan.remote.is_none() {
                     return plan;
                 }
@@ -612,6 +614,10 @@ impl App {
                         plan.protected = history_edits::upstream_target(&b, &url).is_none_or(|(_, t)| PROTECTED_BRANCHES.contains(&t.as_str()));
                         plan.expected = history::resolve_commit("@{upstream}", &url);
                     }
+                }
+                if ask || up.is_none() {
+                    let base = up.as_ref().map(|_| "@{upstream}");
+                    plan.files = super::push_review::pushed_files(&plan.commits, base, "HEAD", &url);
                 }
                 plan
             },
@@ -665,7 +671,10 @@ impl App {
                         lf!("{target} does not exist yet: it is created, and {branch} follows it from now on.", "{target} 还不存在：将创建它，此后 {branch} 跟踪它。")
                     };
                 }
-                (request.items, request.hidden_count) = commit_items(&plan.commits, 6, Icon::Circle);
+                // The commits and the files they change (#96), and a way to look at the changes in the Log first.
+                let base = upstream.as_ref().map(|_| "@{upstream}");
+                let pushed = super::push_review::PushedCommits::new(&plan.commits, "HEAD", base, &branch, &target);
+                app.offer_push_review(&mut request, &plan.commits, &plan.files, pushed, id);
                 request.on_confirm = Some(Box::new(move |app: &mut App| app.perform_push(branch, remote, target, n, id)));
                 app.ask(request);
             },
@@ -754,6 +763,7 @@ impl App {
             move |dir, token| remote::push(&b, r.as_deref(), dir, Some(token)),
             move |app, result| match result {
                 Ok(()) => {
+                    app.end_pushed_commits(id);
                     app.after_branches_changed(id);
                     app.show_toast(if count == 0 {
                         lf!("Pushed {branch} to {target}", "已推送 {branch} 到 {target}")

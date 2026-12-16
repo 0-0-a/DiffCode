@@ -25,6 +25,13 @@ struct DialogRequest {
         var truncatesMiddle = false
         /// Buttons at the line's end. One closes the dialog and goes to `onItemAction`.
         var actions: [ItemAction] = []
+        /// A file's lines added and taken away, before its letter (#96).
+        var lines: Lines?
+    }
+
+    struct Lines: Hashable {
+        var added: Int
+        var removed: Int
     }
 
     struct ItemAction: Hashable {

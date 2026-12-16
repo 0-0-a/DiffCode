@@ -74,6 +74,8 @@ pub struct LogRange {
     pub exclude_title: String,
     /// Which side of the comparison this is: its newer side (HEAD, or the later commit) or the side compared with.
     pub newer_side: bool,
+    /// Said over the list in place of "Commits only on …": what a push sends (#96).
+    pub heading: Option<String>,
 }
 
 impl LogRange {
