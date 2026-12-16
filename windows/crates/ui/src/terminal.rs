@@ -220,10 +220,19 @@ pub fn shell_title(command: &str) -> String {
     }
 }
 
-/// The usual shell's name, for Settings' "Automatic (pwsh)": looked for once.
+/// The usual shell's name, for Settings' "Automatic (zsh)": looked for once. On Windows it is named as the list
+/// names it, "Automatic (Windows PowerShell)" rather than by its program.
 pub fn usual_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| Shell::usual().name())
+    NAME.get_or_init(|| automatic_name(&Shell::usual()))
+}
+
+fn automatic_name(shell: &Shell) -> String {
+    if cfg!(windows) {
+        shell_title(&crate::core::external_editor::quote(&shell.program))
+    } else {
+        shell.name()
+    }
 }
 
 /// The shells Settings offers (#92), with the command each runs: on Windows PowerShell 7, Windows PowerShell, the
@@ -1007,6 +1016,14 @@ mod tests {
         assert_eq!(shell_title("\"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe\" -NoLogo"), "Windows PowerShell");
         assert_eq!(shell_title("\"D:/Git/bin/bash.exe\" --login -i"), "Git Bash");
         assert_eq!(shell_title(" /usr/bin/fish "), "/usr/bin/fish");
+        // Automatic names the shell it stands for as the list does on Windows, by its program elsewhere.
+        let windows = Shell { program: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into(), args: Vec::new(), kind: ShellKind::PowerShell };
+        let zsh = Shell { program: "/bin/zsh".into(), args: vec!["-l".into()], kind: ShellKind::Posix };
+        if cfg!(windows) {
+            assert_eq!(automatic_name(&windows), "Windows PowerShell");
+        } else {
+            assert_eq!(automatic_name(&zsh), "zsh");
+        }
     }
 
     /// Git installed anywhere, `D:\Git` say: its bash is found from the git on the PATH (#92).
