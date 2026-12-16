@@ -48,9 +48,9 @@ final class AICommandTests: XCTestCase {
         XCTAssertEqual(AICommand.shellLine(" claude -p "), "exec claude -p")
         XCTAssertEqual(AICommand.shellLine("cat - | llm -m x"), "cat - | llm -m x")
         XCTAssertEqual(AICommand.shellLine("FOO=$HOME llm"), "FOO=$HOME llm")
-        XCTAssertEqual(AICommand.reviewLine("llm # note", file: "/r/.git/DIFFCODE_REVIEW.md", shell: "/bin/zsh"),
+        XCTAssertEqual(AICommand.reviewLine("llm # note", file: "/r/.git/DIFFCODE_REVIEW.md", then: ["/bin/zsh", "-l"]),
                        "trap : INT; {\nllm # note\n} < /r/.git/DIFFCODE_REVIEW.md; trap - INT; exec /bin/zsh -l")
-        XCTAssertTrue(AICommand.reviewLine("llm", file: "/a b/x", shell: "/bin/zsh").contains("} < '/a b/x';"))
+        XCTAssertTrue(AICommand.reviewLine("llm", file: "/a b/x", then: ["/bin/zsh", "-l"]).contains("} < '/a b/x';"))
         XCTAssertEqual(AICommand.name(of: "/opt/homebrew/bin/codex exec -"), "codex")
     }
 

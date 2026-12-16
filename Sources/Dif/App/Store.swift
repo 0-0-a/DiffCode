@@ -281,6 +281,28 @@ final class AppStore {
         autoFetcher.runDue()
     }
 
+    /// Settings' terminal shell (#92): asks for a command; empty, the login shell.
+    func editTerminalShell() {
+        var request = DialogRequest(
+            style: .info, symbol: "apple.terminal",
+            title: L("Terminal shell", "终端 shell"),
+            message: L("The command new terminals run, such as /opt/homebrew/bin/fish: a program alone starts as a login shell, else with the arguments as written. "
+                       + "Leave it empty for your login shell. Terminals of repositories on another computer use the shell there.",
+                       "新开的终端运行的命令，例如 /opt/homebrew/bin/fish：只写程序时按登录 shell 启动，否则原样带上写的参数。"
+                       + "留空则用你的登录 shell。其他电脑上的仓库，终端仍用那边的 shell。"),
+            confirmTitle: L("Save", "保存"))
+        request.input = .init(placeholder: "/opt/homebrew/bin/fish", text: settings.terminalShell ?? "")
+        request.onSubmit = { [weak self] command in self?.setTerminalShell(command) }
+        ask(request)
+    }
+
+    /// Terminals already open keep the shell they have.
+    func setTerminalShell(_ command: String?) {
+        let value = command?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        settings.terminalShell = value.isEmpty ? nil : value
+        settings.save()
+    }
+
     /// Settings' network proxy (#66): asks for the address; empty, none.
     func editNetworkProxy() {
         var request = DialogRequest(

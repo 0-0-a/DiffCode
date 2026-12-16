@@ -207,6 +207,8 @@ final class Settings {
     var aiCommand: String?
     /// The proxy git uses for remotes over HTTPS and SSH, such as http://127.0.0.1:7890 (#66); nil: git's own settings.
     var networkProxy: String?
+    /// The command new terminals on this Mac run, such as `/opt/homebrew/bin/fish` (#92); nil: the login shell.
+    var terminalShell: String?
     /// How often, in minutes, the remotes of every project are fetched while a window shows (#51); 0 never.
     var autoFetchMinutes: Int
     static let autoFetchChoices = [0, 5, 10, 30, 60]
@@ -285,6 +287,7 @@ final class Settings {
         }
         aiCommand = defaults.string(forKey: "aiCommand").flatMap { $0.isEmpty ? nil : $0 }
         networkProxy = defaults.string(forKey: "networkProxy").flatMap { $0.isEmpty ? nil : $0 }
+        terminalShell = defaults.string(forKey: "terminalShell").flatMap { $0.isEmpty ? nil : $0 }
         branchFavorites = defaults.dictionary(forKey: "branchFavorites") as? [String: [String: Bool]] ?? [:]
         terminalTabs = (defaults.array(forKey: "terminalTabs") as? [[String: Any]])?.compactMap(SavedTerminalTab.init(plist:))
         shortcuts = defaults.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
@@ -350,6 +353,7 @@ final class Settings {
         defaults.set(editor?.command, forKey: "editorCommand")
         defaults.set(aiCommand, forKey: "aiCommand")  // nil removes the key
         defaults.set(networkProxy, forKey: "networkProxy")
+        defaults.set(terminalShell, forKey: "terminalShell")
         // Not the language: it is written when chosen, so that quitting never puts back a stale one over a
         // choice made since in System Settings.
     }

@@ -83,9 +83,40 @@ pub enum ShellKind {
     Posix,
 }
 
+/// Settings › Git & Tools › Terminal shell (#92): the command a new terminal in a folder of this computer runs; None for
+/// the usual shell.
+static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the shell every later terminal here starts (#92); None: the usual one. Terminals already open keep theirs.
+pub fn set_chosen_shell(command: Option<&str>) {
+    if let Ok(mut chosen) = CHOSEN.lock() {
+        *chosen = command.map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+    }
+}
+
 impl Shell {
-    /// PowerShell 7 when it is installed, else Windows PowerShell, else the command prompt. Elsewhere the user's shell.
+    /// The shell a terminal in a folder of this computer runs: the one chosen in Settings (#92), else the usual one.
     pub fn default_shell() -> Shell {
+        let chosen = CHOSEN.lock().ok().and_then(|c| c.clone());
+        chosen.and_then(|command| Shell::from_command(&command)).unwrap_or_else(Shell::usual)
+    }
+
+    /// The shell `command` runs (#92): its program, looked for on the PATH when it has no folder, with the arguments
+    /// as written. Elsewhere than Windows a program alone starts as a login shell, as the usual one does. None when the
+    /// command has no words or a quote left open.
+    pub fn from_command(command: &str) -> Option<Shell> {
+        let mut words = crate::core::external_editor::split(command)?.into_iter();
+        let program = words.next()?;
+        let mut args: Vec<String> = words.collect();
+        if args.is_empty() && !cfg!(windows) {
+            args.push("-l".into());
+        }
+        let program = crate::core::external_editor::locate(&program).map_or(program, |p| p.to_string_lossy().into_owned());
+        Some(Shell { kind: kind_of(&program), program, args })
+    }
+
+    /// PowerShell 7 when it is installed, else Windows PowerShell, else the command prompt. Elsewhere the user's shell.
+    pub fn usual() -> Shell {
         if cfg!(windows) {
             for (exe, kind) in [("pwsh.exe", ShellKind::PowerShell), ("powershell.exe", ShellKind::PowerShell)] {
                 if let Some(path) = find_on_path(exe) {
@@ -133,6 +164,25 @@ impl Shell {
         name
     }
 
+    /// `path` as this shell names it (#92): Git Bash and the other MSYS shells call `D:\Git` `/d/Git`, and WSL's
+    /// `/mnt/d/Git`. Paths of no drive, and every path for the other shells, stay as they are.
+    pub fn native_path(&self, path: &str) -> String {
+        let name = process_name(&self.program).to_lowercase();
+        if self.kind != ShellKind::Posix || name == "ssh" {
+            return path.to_string();
+        }
+        let b = path.as_bytes();
+        let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\' || b[2] == b'/');
+        if !drive {
+            return path.to_string();
+        }
+        // WSL's own launcher, or the bash.exe Windows keeps in System32 for it.
+        let wsl = name == "wsl" || self.program.to_lowercase().replace('/', "\\").ends_with("\\system32\\bash.exe");
+        let letter = (b[0] as char).to_ascii_lowercase();
+        let rest = path[2..].replace('\\', "/");
+        if wsl { format!("/mnt/{letter}{rest}") } else { format!("/{letter}{rest}") }
+    }
+
     /// Quotes `text` so this shell reads it back as one word. Plain paths are left as they are.
     pub fn quote(&self, text: &str) -> String {
         let safe = |c: char| c.is_ascii_alphanumeric() || "_./\\-+@:,%=".contains(c);
@@ -145,6 +195,99 @@ impl Shell {
             ShellKind::Posix => format!("'{}'", text.replace('\'', "'\\''")),
         }
     }
+}
+
+/// How a shell wants paths quoted, by its program's name: PowerShell's and the command prompt's ways, else a POSIX
+/// shell's (bash, zsh, fish, Git Bash, WSL).
+fn kind_of(program: &str) -> ShellKind {
+    match process_name(program).to_lowercase().as_str() {
+        "pwsh" | "powershell" => ShellKind::PowerShell,
+        "cmd" => ShellKind::Cmd,
+        _ => ShellKind::Posix,
+    }
+}
+
+/// What Settings calls the shell `command` runs (#92): the shells it lists by their names, any other by its command.
+pub fn shell_title(command: &str) -> String {
+    let program = crate::core::external_editor::split(command).and_then(|w| w.into_iter().next()).unwrap_or_default();
+    let lower = program.to_lowercase().replace('/', "\\");
+    match process_name(&program).to_lowercase().as_str() {
+        "pwsh" => "PowerShell 7".into(),
+        "powershell" => "Windows PowerShell".into(),
+        "cmd" => crate::core::lang::l("Command Prompt", "命令提示符"),
+        "bash" if lower.ends_with("\\git\\bin\\bash.exe") || lower.ends_with("\\git\\usr\\bin\\bash.exe") => "Git Bash".into(),
+        _ => command.trim().to_string(),
+    }
+}
+
+/// The usual shell's name, for Settings' "Automatic (pwsh)": looked for once.
+pub fn usual_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| Shell::usual().name())
+}
+
+/// The shells Settings offers (#92), with the command each runs: on Windows PowerShell 7, Windows PowerShell, the
+/// command prompt and Git Bash, those installed; elsewhere the shells `/etc/shells` lists that are there.
+pub fn installed_shells() -> Vec<(String, String)> {
+    if !cfg!(windows) {
+        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        return listed_shells(&listed, |p| crate::core::external_editor::locate(p).is_some()).into_iter().map(|p| (p.clone(), p)).collect();
+    }
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let quote = |p: &Path| crate::core::external_editor::quote(&p.to_string_lossy());
+    let mut found = Vec::new();
+    let pwsh = find_on_path("pwsh.exe").or_else(|| env("ProgramFiles").map(|p| p.join(r"PowerShell\7\pwsh.exe")).filter(|p| p.is_file()));
+    if let Some(p) = pwsh {
+        found.push(("PowerShell 7".to_string(), format!("{} -NoLogo", quote(&p))));
+    }
+    let windows = env("SystemRoot").map(|r| r.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")).filter(|p| p.is_file());
+    if let Some(p) = find_on_path("powershell.exe").or(windows) {
+        found.push(("Windows PowerShell".to_string(), format!("{} -NoLogo", quote(&p))));
+    }
+    let cmd = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+    found.push((crate::core::lang::l("Command Prompt", "命令提示符"), quote(Path::new(&cmd))));
+    if let Some(bash) = git_bash() {
+        found.push(("Git Bash".to_string(), format!("{} --login -i", quote(&bash))));
+    }
+    found
+}
+
+/// The shells in `/etc/shells` (its text) that `exists` finds, each once.
+fn listed_shells(text: &str, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if !line.starts_with('/') || !exists(line) {
+            continue;
+        }
+        // `/bin/bash` and `/usr/bin/bash` are one shell where /bin is a link to /usr/bin.
+        let real = std::fs::canonicalize(line).unwrap_or_else(|_| PathBuf::from(line));
+        if !seen.contains(&real) {
+            seen.push(real);
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// Git for Windows' bash: where its installer puts it, for everyone or for one user, else beside the git on the PATH,
+/// for Git installed anywhere else (`D:\Git`).
+fn git_bash() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut tries: Vec<PathBuf> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"].iter().filter_map(|k| env(k)).map(|p| p.join(r"Git\bin\bash.exe")).collect();
+    if let Some(local) = env("LOCALAPPDATA") {
+        tries.push(local.join(r"Programs\Git\bin\bash.exe"));
+    }
+    if let Some(git) = find_on_path("git.exe") {
+        tries.extend(git_bash_beside(&git));
+    }
+    tries.into_iter().find(|p| p.is_file())
+}
+
+/// Where Git's bash would be for `git`: Git's `cmd\git.exe`, `bin\git.exe` or `mingw64\bin\git.exe` sit one or two
+/// folders below its `bin\bash.exe`.
+fn git_bash_beside(git: &Path) -> Vec<PathBuf> {
+    git.ancestors().skip(1).take(3).map(|dir| dir.join("bin").join("bash.exe")).collect()
 }
 
 /// `C:\Program Files\PowerShell\7\pwsh.exe` → `pwsh`.
@@ -259,7 +402,7 @@ impl Session {
         if let Some(at) = crate::core::ssh::location(Path::new(path)) {
             return at.path;
         }
-        crate::core::wsl::location(&self.directory).and_then(|at| at.linux_path(path)).unwrap_or_else(|| path.to_string())
+        crate::core::wsl::location(&self.directory).and_then(|at| at.linux_path(path)).unwrap_or_else(|| self.shell.native_path(path))
     }
 
     pub fn start(&mut self, columns: usize, lines: usize, cell: (f32, f32)) {
@@ -275,6 +418,11 @@ impl Session {
         env.insert("COLORTERM".to_string(), "truecolor".to_string());
         env.insert("TERM_PROGRAM".to_string(), "DiffCode".to_string());
         env.insert("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string());
+        if cfg!(windows) && crate::core::ssh::location(&self.directory).is_none() {
+            // A login bash of Git for Windows (#92) stays in the folder it starts in rather than going home, also when
+            // it comes after an AI review in the command prompt. The other shells pay it no mind.
+            env.insert("CHERE_INVOKING".to_string(), "1".to_string());
+        }
         if crate::core::wsl::location(&self.directory).is_some() {
             // A distro's shell sees only the variables WSLENV names.
             let names = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
@@ -818,5 +966,61 @@ mod tests {
         assert_eq!(Palette::of(&crate::theme_file::standard().light).background, 0xFFFFFF);
         let dracula = Palette::of(&crate::theme_file::builtin("dracula").unwrap().dark);
         assert_eq!((dracula.background, dracula.ansi[1], dracula.ansi[15]), (0x282A36, 0xFF5555, 0xFFFFFF));
+    }
+
+    /// A shell chosen in Settings (#92): its program and its arguments as written; a program alone elsewhere than on
+    /// Windows starts as a login shell. Paths are quoted the way the program's name says.
+    #[test]
+    fn a_chosen_shell_runs_as_written() {
+        let fish = Shell::from_command("fish -i").unwrap();
+        assert_eq!((process_name(&fish.program), fish.args.clone(), fish.kind), ("fish".to_string(), vec!["-i".to_string()], ShellKind::Posix));
+        let alone = Shell::from_command("zsh").unwrap();
+        assert_eq!(alone.args, if cfg!(windows) { Vec::<String>::new() } else { vec!["-l".to_string()] });
+        assert_eq!(Shell::from_command("pwsh -NoLogo").unwrap().kind, ShellKind::PowerShell);
+        assert_eq!(Shell::from_command("cmd.exe").unwrap().kind, ShellKind::Cmd);
+        let spaced = Shell::from_command("\"C:/Program Files/Git/bin/bash.exe\" --login -i").unwrap();
+        assert_eq!((spaced.program.as_str(), spaced.args.len()), ("C:/Program Files/Git/bin/bash.exe", 2));
+        assert!(Shell::from_command("").is_none());
+        assert!(Shell::from_command("\"bash").is_none(), "a quote left open");
+    }
+
+    /// Git Bash names `D:\Git` `/d/Git`, WSL `/mnt/d/Git` (#92); other shells, and paths of no drive, keep theirs.
+    #[test]
+    fn paths_are_given_as_the_shell_names_them() {
+        let shell = |program: &str, kind| Shell { program: program.into(), args: vec![], kind };
+        let git_bash = shell(r"D:\Git\bin\bash.exe", ShellKind::Posix);
+        assert_eq!(git_bash.native_path(r"E:\work\my app\a.txt"), "/e/work/my app/a.txt");
+        assert_eq!(git_bash.native_path("C:"), "/c");
+        assert_eq!(git_bash.native_path("src/main.rs"), "src/main.rs");
+        assert_eq!(git_bash.quote(&git_bash.native_path(r"E:\my app")), "'/e/my app'");
+        assert_eq!(shell("wsl.exe", ShellKind::Posix).native_path(r"D:\Git"), "/mnt/d/Git");
+        assert_eq!(shell(r"C:\Windows\System32\bash.exe", ShellKind::Posix).native_path(r"D:\Git"), "/mnt/d/Git");
+        assert_eq!(shell("pwsh.exe", ShellKind::PowerShell).native_path(r"D:\Git"), r"D:\Git");
+        assert_eq!(shell("ssh", ShellKind::Posix).native_path(r"D:\Git"), r"D:\Git");
+        assert_eq!(shell("/bin/zsh", ShellKind::Posix).native_path("/Users/me/a b"), "/Users/me/a b");
+    }
+
+    /// Settings shows the shells it lists by name, any other by its command (#92).
+    #[test]
+    fn shells_have_names_in_settings() {
+        assert_eq!(shell_title("pwsh -NoLogo"), "PowerShell 7");
+        assert_eq!(shell_title("\"C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe\" -NoLogo"), "Windows PowerShell");
+        assert_eq!(shell_title("\"D:/Git/bin/bash.exe\" --login -i"), "Git Bash");
+        assert_eq!(shell_title(" /usr/bin/fish "), "/usr/bin/fish");
+    }
+
+    /// Git installed anywhere, `D:\Git` say: its bash is found from the git on the PATH (#92).
+    #[test]
+    fn git_bash_is_found_beside_git() {
+        let root = PathBuf::from("D").join("Git");
+        let bash = root.join("bin").join("bash.exe");
+        assert!(git_bash_beside(&root.join("cmd").join("git.exe")).contains(&bash));
+        assert!(git_bash_beside(&root.join("mingw64").join("bin").join("git.exe")).contains(&bash));
+    }
+
+    #[test]
+    fn the_shells_listed_are_those_there_each_once() {
+        let listed = "# List of acceptable shells\n/bin/zsh\n\n/bin/bash\n/bin/zsh\nfish\n/opt/gone/sh\n";
+        assert_eq!(listed_shells(listed, |p| p != "/opt/gone/sh"), vec!["/bin/zsh", "/bin/bash"]);
     }
 }

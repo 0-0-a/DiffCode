@@ -19,6 +19,46 @@ enum Shell {
 
     static var name: String { (path as NSString).lastPathComponent }
 
+    /// What a terminal runs: the command chosen in Settings (#92), or with none the login shell.
+    struct Launch: Equatable {
+        var executable: String
+        /// What follows the program's name, as written.
+        var arguments: [String]
+        /// Started as a login shell, a dash before its name, as the login shell is: a program written alone.
+        var login: Bool
+        var name: String { (executable as NSString).lastPathComponent }
+
+        /// The words `PTYProcess` starts it with, its name first.
+        var argv: [String] { [login ? "-" + name : name] + arguments }
+        /// The words `exec` takes it back with after a command, as `sh` would read them (`-l` for a login shell).
+        var execWords: [String] { [executable] + (login ? ["-l"] : arguments) }
+    }
+
+    /// The shell `command` runs (#92): its program, looked for on the PATH when it has no folder, and its arguments as
+    /// written; a program alone starts as a login shell. Nothing chosen, or a quote left open: the login shell.
+    static func launch(_ command: String?) -> Launch {
+        guard let words = command.flatMap(EditorCommand.split), let program = words.first else {
+            return Launch(executable: path, arguments: [], login: true)
+        }
+        let found = EditorLauncher.locate(program) ?? (program as NSString).expandingTildeInPath
+        return Launch(executable: found, arguments: Array(words.dropFirst()), login: words.count == 1)
+    }
+
+    /// The shells `/etc/shells` (its text) lists that `exists` finds, each once: what Settings offers (#92).
+    static func listed(_ text: String, exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for line in text.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: .whitespaces) })
+        where line.hasPrefix("/") && exists(line) {
+            let real = (line as NSString).resolvingSymlinksInPath
+            if seen.insert(real).inserted { out.append(line) }
+        }
+        return out
+    }
+
+    /// The shells installed here, from `/etc/shells`.
+    static var installed: [String] { listed((try? String(contentsOfFile: "/etc/shells", encoding: .utf8)) ?? "") }
+
     /// Quotes `text` so a POSIX shell reads it back as one word. Plain paths are left as they are.
     static func quote(_ text: String) -> String {
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-+@:,%=")
@@ -391,7 +431,7 @@ final class TerminalSession: Identifiable {
     /// Set by the running program (OSC 0/2); empty until one does.
     var title = ""
     /// The program in the foreground: the shell itself, or whatever it is running.
-    var processName = Shell.name
+    var processName: String
     /// Something other than the shell is in the foreground.
     var isBusy = false
     /// The terminal rang its bell while it was not being looked at.
@@ -407,11 +447,15 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var pty: PTYProcess?
     @ObservationIgnored private var startedAt = Date.distantPast
     @ObservationIgnored private let start: TerminalStart?
+    /// The shell it runs on this Mac (#92).
+    @ObservationIgnored let launch: Shell.Launch
 
-    init(projectID: UUID?, directory: URL, fontSize: Double, fontFamily: String?, start: TerminalStart? = nil) {
+    init(projectID: UUID?, directory: URL, fontSize: Double, fontFamily: String?, start: TerminalStart? = nil, shell: String? = nil) {
         self.projectID = projectID
         self.directory = directory
         self.start = start
+        launch = Shell.launch(shell)
+        processName = directory.isSSH ? Shell.name : launch.name
         view = DifTerminalView(frame: NSRect(x: 0, y: 0, width: 720, height: 260))
         view.font = Self.font(size: fontSize, family: fontFamily)
         view.enableFileDrops()
@@ -475,7 +519,8 @@ final class TerminalSession: Identifiable {
                                        environment: environment, directory: start, size: view.windowSize)
         } else {
             // A leading dash in argv[0] is how a shell is told it is a login shell, which is what loads the user's PATH.
-            spawned = PTYProcess.spawn(executable: Shell.path, arguments: ["-" + Shell.name],
+            // The shell chosen in Settings (#92), else the login shell.
+            spawned = PTYProcess.spawn(executable: launch.executable, arguments: launch.argv,
                                        environment: Shell.environment(directory: start),
                                        directory: start, size: view.windowSize)
         }
@@ -496,7 +541,7 @@ final class TerminalSession: Identifiable {
 
     private func couldNotStart() {
         hasEnded = true
-        view.feed(text: L("Could not start \(Shell.path).", "无法启动 \(Shell.path)。") + "\r\n")
+        view.feed(text: L("Could not start \(launch.executable).", "无法启动 \(launch.executable)。") + "\r\n")
     }
 
     private func shellExited(_ pid: pid_t) {
@@ -539,7 +584,7 @@ final class TerminalSession: Identifiable {
         let busy = foreground != pty.pid
         var buffer = [CChar](repeating: 0, count: 256)
         let length = proc_name(foreground, &buffer, UInt32(buffer.count))
-        var name = length > 0 ? String(cString: buffer) : Shell.name
+        var name = length > 0 ? String(cString: buffer) : launch.name
         if name.hasPrefix("-") { name.removeFirst() }
         if busy != isBusy { isBusy = busy }
         if name != processName { processName = name }
@@ -876,7 +921,8 @@ final class TerminalManager {
         if let projectID, let project = store?.project(projectID) { restoreTabs(for: project) }
         let session = TerminalSession(projectID: projectID, directory: directory,
                                       fontSize: store?.settings.terminalFontSize ?? 12,
-                                      fontFamily: store?.settings.terminalFontFamily, start: start)
+                                      fontFamily: store?.settings.terminalFontFamily, start: start,
+                                      shell: store?.settings.terminalShell)
         session.manager = self
         sessions.append(session)
         isVisible = true

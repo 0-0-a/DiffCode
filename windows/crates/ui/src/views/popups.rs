@@ -1439,6 +1439,28 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
                 );
                 y += t.s(28.0);
 
+                if app.has_terminal() {
+                    let r = row(ui, &mut y, &l("Terminal shell", "终端 shell"));
+                    let usual = crate::terminal::usual_name();
+                    let title = app.settings.terminal_shell.as_deref().map_or_else(|| lf!("Automatic ({usual})", "自动（{usual}）"), crate::terminal::shell_title);
+                    if let Some(at) = dropdown_button(ui, Id::new("set-shell"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &title) {
+                        // The shells installed are looked for only now, on a thread of their own.
+                        app.jobs.spawn(crate::terminal::installed_shells, move |app: &mut App, shells| {
+                            if app.popup == Some(Popup::Settings) {
+                                let items = shell_menu(app, shells);
+                                app.open_choice_menu(at, items);
+                            }
+                        });
+                    }
+                    let line = Rect::new(body.x, y - t.s(12.0), body.w, t.s(24.0));
+                    let note = l(
+                        "New terminals run it; repositories in WSL or on another computer use the shell there",
+                        "新开的终端用它；WSL 里和其他电脑上的仓库用那边的 shell",
+                    );
+                    ui.label_with(line, &note, t.font(11.5), t.text3, Align::Right, Overflow::Ellipsis);
+                    y += t.s(28.0);
+                }
+
             }
         }
         // The last row's gap is the bottom margin; what was worked out for the panel is what was drawn.
@@ -1469,8 +1491,8 @@ fn settings_height(app: &App, ui: &Ui, section: SettingsSection, restart: bool, 
         // The web pictures' line.
         SettingsSection::Viewer => (5, 1, 0.0),
         // The staging area's, Commit and Push's (#62), the automatic fetch's (#51), the author pictures' (#82), the
-        // proxy's (#66) and the AI command's (#35).
-        SettingsSection::Git => (7, 6, 0.0),
+        // proxy's (#66), the AI command's (#35) and the terminal shell's (#92).
+        SettingsSection::Git => (7 + usize::from(app.has_terminal()), 6 + usize::from(app.has_terminal()), 0.0),
     };
     let rows = rows as f32;
     t.s(20.0) * 2.0 + rows * t.s(28.0) + (rows - 1.0) * t.s(16.0) + notes as f32 * t.s(28.0) + t.s(extra)
@@ -1549,6 +1571,25 @@ fn ai_menu(app: &App, tools: Vec<String>) -> Vec<MenuItem> {
         items.pop();
     }
     items.push(MenuItem::new(l("Custom Command…", "自定义命令…"), |app| app.edit_ai_command(None)));
+    items
+}
+
+/// The usual shell, the shells installed and the command in use, ticked, and a command of the user's own (#92).
+fn shell_menu(app: &App, shells: Vec<(String, String)>) -> Vec<MenuItem> {
+    let current = app.settings.terminal_shell.clone();
+    let usual = crate::terminal::usual_name();
+    let mut items = vec![MenuItem::new(lf!("Automatic ({usual})", "自动（{usual}）"), |app| app.set_terminal_shell(None)).checked(current.is_none())];
+    let typed = current.clone().filter(|c| !shells.iter().any(|(_, command)| command == c));
+    let typed = typed.map(|c| (crate::terminal::shell_title(&c), c));
+    if !shells.is_empty() || typed.is_some() {
+        items.push(MenuItem::separator());
+    }
+    for (name, command) in shells.into_iter().chain(typed) {
+        let checked = current.as_deref() == Some(command.as_str());
+        items.push(MenuItem::new(name, move |app| app.set_terminal_shell(Some(command))).checked(checked));
+    }
+    items.push(MenuItem::separator());
+    items.push(MenuItem::new(l("Custom Command…", "自定义命令…"), |app| app.edit_terminal_shell()));
     items
 }
 

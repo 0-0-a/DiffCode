@@ -584,11 +584,56 @@ impl App {
         self.focus_terminal_session(id);
     }
 
+    /// Settings › Git & Tools › Terminal shell (#92): the command new terminals run; None or nothing typed for the usual
+    /// shell. Terminals already open keep the shell they have.
+    pub fn set_terminal_shell(&mut self, command: Option<String>) {
+        let line = command.map(|c| c.trim().to_string()).unwrap_or_default();
+        self.settings.terminal_shell = (!line.is_empty()).then_some(line);
+        crate::terminal::set_chosen_shell(self.settings.terminal_shell.as_deref());
+        self.settings.save();
+    }
+
+    /// A shell command of the user's own (#92), typed in a dialog.
+    pub fn edit_terminal_shell(&mut self) {
+        let text = self.settings.terminal_shell.clone().unwrap_or_default();
+        let (example, message) = if cfg!(windows) {
+            (
+                r#""D:\Git\bin\bash.exe" --login -i"#,
+                l(
+                    "The command new terminals run, such as \"D:\\Git\\bin\\bash.exe\" --login -i: a program, with the arguments it \
+                     is given as written. Terminals of repositories in WSL or on another computer use the shell there.",
+                    "新开的终端运行的命令，例如 \"D:\\Git\\bin\\bash.exe\" --login -i：程序和原样传给它的参数。\
+                     WSL 里和其他电脑上的仓库，终端仍用那边的 shell。",
+                ),
+            )
+        } else {
+            (
+                "/usr/bin/fish",
+                l(
+                    "The command new terminals run, such as /usr/bin/fish: a program alone starts as a login shell, else with the \
+                     arguments as written. Terminals of repositories on another computer use the shell there.",
+                    "新开的终端运行的命令，例如 /usr/bin/fish：只写程序时按登录 shell 启动，否则原样带上写的参数。\
+                     其他电脑上的仓库，终端仍用那边的 shell。",
+                ),
+            )
+        };
+        let request = DialogRequest::new(DialogStyle::Info, Icon::WindowConsole, l("Terminal shell", "终端 shell"), l("Save", "保存"))
+            .message(message)
+            .with_input(example, &text, |text| {
+                crate::core::external_editor::split(text).is_none().then(|| l("A quote is not closed", "有引号没有闭合"))
+            })
+            .answer(|app, answer| app.set_terminal_shell(Some(answer.text)));
+        self.ask(request);
+    }
+
     /// A path, quoted for the shell, typed into the terminal.
     pub fn insert_path_in_terminal(&mut self, path: &str, project: ProjectId) {
         let quoted = match self.active_terminal(project).and_then(|id| self.terminals.session(id)) {
             Some(s) => s.shell.quote(&s.shell_path(path)),
-            None => crate::terminal::Shell::default_shell().quote(path),
+            None => {
+                let shell = crate::terminal::Shell::default_shell();
+                shell.quote(&shell.native_path(path))
+            }
         };
         self.type_in_terminal(&format!("{quoted} "), project);
     }

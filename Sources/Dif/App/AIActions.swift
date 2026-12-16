@@ -273,7 +273,7 @@ extension AppStore {
                 let prompt = AICommand.reviewPrompt(commit: commit, chinese: Localization.isChinese)
                 try Data(prompt.utf8).write(to: file)
                 let start = TerminalStart(
-                    line: AICommand.reviewLine(command, file: file.path),
+                    line: AICommand.reviewLine(command, file: file.path, then: Shell.launch(self.settings.terminalShell).execWords),
                     banner: L("Reviewing \(shortHash) with \(AICommand.name(of: command))…", "正在用 \(AICommand.name(of: command)) 审查 \(shortHash)…"))
                 _ = self.terminals.open(in: project, start: start)
             } catch {

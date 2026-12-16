@@ -1232,6 +1232,17 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if AppEnvironment.hasTerminal {
+                VStack(alignment: .trailing, spacing: 6) {
+                    row(L("Terminal shell", "终端 shell")) { shellPicker(settings.terminalShell) }
+                    Text(L("New terminals run it; repositories on another computer use the shell there",
+                           "新开的终端用它；其他电脑上的仓库用那边的 shell"))
+                        .font(.ui(size: 11.5))
+                        .foregroundStyle(Color.difText3)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if CommandLineTool.script != nil {
                 VStack(alignment: .trailing, spacing: 6) {
                     row(L("Command line", "命令行")) { commandLineControl }
@@ -1333,6 +1344,33 @@ struct SettingsView: View {
             Text(L("Not set", "未设置")).tag(String?.none)
             if !aiTools.isEmpty || typed != nil { Divider() }
             ForEach(aiTools, id: \.self) { Text($0).tag(String?.some($0)) }
+            if let typed { Text(typed).tag(String?.some(typed)) }
+            Divider()
+            Text(L("Custom Command…", "自定义命令…")).tag(String?.some(custom))
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .frame(width: UI.s(240), alignment: .trailing)
+    }
+
+    /// The shells `/etc/shells` lists, read once.
+    private static let installedShells = Shell.installed
+
+    /// The login shell, the shells installed and the command in use, and a way to type one (#92).
+    private func shellPicker(_ current: String?) -> some View {
+        let custom = "\u{0}custom"
+        let shells = Self.installedShells
+        let typed = current.flatMap { shells.contains($0) ? nil : $0 }
+        return Picker("", selection: Binding(get: { current }, set: { choice in
+            if choice == custom {
+                store.editTerminalShell()
+            } else {
+                store.setTerminalShell(choice)
+            }
+        })) {
+            Text(L("Automatic (\(Shell.name))", "自动（\(Shell.name)）")).tag(String?.none)
+            if !shells.isEmpty || typed != nil { Divider() }
+            ForEach(shells, id: \.self) { Text($0).tag(String?.some($0)) }
             if let typed { Text(typed).tag(String?.some(typed)) }
             Divider()
             Text(L("Custom Command…", "自定义命令…")).tag(String?.some(custom))

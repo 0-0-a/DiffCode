@@ -402,6 +402,7 @@ pub struct App {
 impl App {
     pub fn new(settings: Settings) -> Self {
         crate::core::git::set_proxy(settings.network_proxy.as_deref());
+        crate::terminal::set_chosen_shell(settings.terminal_shell.as_deref());
         let mut viewer = Viewer::default();
         viewer.unified = settings.unified;
         viewer.markdown_views = (settings.markdown_file_view, settings.markdown_diff_view);
@@ -2759,7 +2760,7 @@ impl Program for App {
             } else {
                 match pane.and_then(|id| self.terminals.session(id)) {
                     Some(s) => {
-                        let text: Vec<String> = paths.iter().map(|p| s.shell.quote(&p.to_string_lossy())).collect();
+                        let text: Vec<String> = paths.iter().map(|p| s.shell.quote(&s.shell_path(&p.to_string_lossy()))).collect();
                         let id = s.id;
                         s.write_input(format!("{} ", text.join(" ")).into_bytes());
                         self.focus_terminal_session(id);

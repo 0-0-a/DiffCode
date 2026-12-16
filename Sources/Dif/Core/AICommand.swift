@@ -187,11 +187,12 @@ enum AICommand {
 
     /// What `/bin/sh` runs in a terminal for a review: `command` on the prompt in `file`, then the user's shell in its
     /// place, so the answer stays on screen with a prompt under it. ⌃C stops the command, not what comes after.
-    static func reviewLine(_ command: String, file: String, shell: String = Shell.path) -> String {
+    /// - Parameter then: the shell's words for `exec`: the login shell's, or the one chosen in Settings (#92).
+    static func reviewLine(_ command: String, file: String, then: [String] = [Shell.path, "-l"]) -> String {
         // A trap rather than ignoring the signal: a program inherits an ignored signal, but not a handler.
         // The braces give the whole line the input, a pipeline's first command included; the newline ends a comment.
         "trap : INT; {\n" + command.trimmingCharacters(in: .whitespacesAndNewlines) + "\n} < " + Shell.quote(file)
-            + "; trap - INT; exec " + Shell.quote(shell) + " -l"
+            + "; trap - INT; exec " + then.map(Shell.quote).joined(separator: " ")
     }
 
     private final class Collected: @unchecked Sendable {

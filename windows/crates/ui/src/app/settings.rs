@@ -223,6 +223,8 @@ pub struct Settings {
     pub confirm_commit_push: bool,
     /// The proxy git uses for remotes over HTTPS and SSH, such as http://127.0.0.1:7890 (#66); None: git's own settings.
     pub network_proxy: Option<String>,
+    /// The command new terminals in this computer's folders run, such as Git Bash (#92); None: the usual shell.
+    pub terminal_shell: Option<String>,
     /// The terminals were on screen when DiffCode last quit, so they come back with it (#40).
     pub terminal_visible: bool,
     /// Every terminal tab open when DiffCode last quit, to open again (#88); None: saved by a version without them.
@@ -361,6 +363,7 @@ impl Default for Settings {
             use_staging_area: false,
             confirm_commit_push: true,
             network_proxy: None,
+            terminal_shell: None,
             terminal_visible: false,
             terminal_tabs: None,
             inactive: Vec::new(),
@@ -517,6 +520,7 @@ impl Settings {
         s.use_staging_area = b("useStagingArea").unwrap_or(false);
         s.confirm_commit_push = b("confirmCommitPush").unwrap_or(true);
         s.network_proxy = name("networkProxy");
+        s.terminal_shell = name("terminalShell");
         s.prominent_scrollbars = b("prominentScrollbars").unwrap_or(false);
         s.scroll_into_next_file = b("scrollIntoNextFile").unwrap_or(false);
         s.terminal_visible = b("terminalVisible").unwrap_or(false);
@@ -622,6 +626,9 @@ impl Settings {
         put("confirmCommitPush", self.confirm_commit_push.to_string());
         if let Some(p) = &self.network_proxy {
             put("networkProxy", p.clone());
+        }
+        if let Some(shell) = &self.terminal_shell {
+            put("terminalShell", shell.clone());
         }
         put("prominentScrollbars", self.prominent_scrollbars.to_string());
         put("scrollIntoNextFile", self.scroll_into_next_file.to_string());
@@ -797,6 +804,8 @@ mod tests {
             command: r#""C:\Program Files\JetBrains\GoLand 2024.1\bin\goland64.exe" --line {line} --column {column} {file}"#.into(),
         });
         s.ai_command = Some("codex exec -".into());
+        assert_eq!(s.terminal_shell, None);
+        s.terminal_shell = Some(r#""D:\Git\bin\bash.exe" --login -i"#.into());
         s.save();
         let t = Settings::load(&file);
         assert_eq!(t, s);
