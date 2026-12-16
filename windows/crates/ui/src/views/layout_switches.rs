@@ -169,7 +169,7 @@ fn draw_icon(ui: &mut Ui, preset: Preset, solid: &[Region], drawn: &[Region], fo
 /// so the drawing has the plan's proportions rather than the parts' least sizes.
 pub fn plan_rects(preset: Preset, drawn: &[Region], area: Rect, gap: f32) -> Vec<(Region, Rect)> {
     let big = Rect::new(0.0, 0.0, 1500.0, 940.0);
-    let solution = layout::solve(preset, drawn, big, &layout::Sizes::default());
+    let solution = layout::solve(preset, drawn, big, &layout::Sizes::default(), layout::VIEWER_HEADER);
     let (sx, sy) = (area.w / big.w, area.h / big.h);
     solution
         .rects

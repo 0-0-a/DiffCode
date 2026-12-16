@@ -81,4 +81,20 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertEqual(terminal.dragged(from: 280, by: -10_000), terminal.most)
         XCTAssertEqual(terminal.dragged(from: 280, by: 10_000), 120)
     }
+
+    /// Dragged up, the terminals cover the viewer but for its header, however tall the interface makes it (#99);
+    /// the sidebar and the list beside them stay as they are.
+    func testTheTerminalsMayCoverTheViewerButForItsHeader() {
+        let all = Set(WindowLayout.Region.allCases)
+        let bounds = CGRect(x: 0, y: 0, width: 1300, height: 860)
+        let s = WindowLayout.solve(.standard, shown: all, in: bounds, sizes: .init(), header: 53)
+        let terminal = s.dividers.first { $0.key == .terminalHeight }!
+        XCTAssertEqual(terminal.dragged(from: 280, by: -10_000), 860 - 53 - 1)
+        var sizes = WindowLayout.Sizes()
+        sizes[.terminalHeight] = terminal.dragged(from: 280, by: -10_000)
+        let covered = WindowLayout.solve(.standard, shown: all, in: bounds, sizes: sizes, header: 53)
+        XCTAssertEqual(covered.rect(.viewer)?.height, 53)
+        XCTAssertEqual(covered.rect(.sidebar)?.height, 860)
+        XCTAssertEqual(covered.rect(.list)?.height, 860)
+    }
 }

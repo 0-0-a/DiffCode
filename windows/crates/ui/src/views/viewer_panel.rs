@@ -41,7 +41,14 @@ pub fn viewer_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &m
     viewer_header(app, ui, id, header);
     ui.hline(area.x, area.y, area.w, t.hairline);
     area.take_top(1.0);
+    // A terminal dragged up over the viewer may leave it only its header (#99): what is under the header is cut off
+    // where the viewer ends, not drawn into the header.
+    ui.clipped(area, |ui| viewer_body(app, vs, ui, platform, id, area));
+}
 
+/// What is under the viewer's header: the bars, then the file or the comparison.
+fn viewer_body(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platform, id: ProjectId, mut area: Rect) {
+    let t = ui.theme;
     let url = app.project(id).map(|p| p.url.clone());
     let conflict_path = app
         .viewer

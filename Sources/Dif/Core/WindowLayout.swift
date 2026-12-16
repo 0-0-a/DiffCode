@@ -19,15 +19,17 @@ enum WindowLayout {
         case viewer
         case terminal
 
-        /// The least it is given across the split it is in: wide in a row, tall in a column.
-        func least(_ axis: Axis) -> Double {
+        /// The least it is given across the split it is in: wide in a row, tall in a column. Above or below
+        /// another part the viewer may be as short as its `header` (#99): a terminal dragged up over it leaves
+        /// the file's name and the buttons.
+        func least(_ axis: Axis, header: Double) -> Double {
             switch (self, axis) {
             case (.sidebar, .row): 200
             case (.sidebar, .column): 140
             case (.list, .row): 236
             case (.list, .column): 120
             case (.viewer, .row): 280
-            case (.viewer, .column): 200
+            case (.viewer, .column): header
             case (.terminal, .row): 200
             case (.terminal, .column): 120
             }
@@ -212,10 +214,14 @@ enum WindowLayout {
         var switchesHost: Region? { rect(.viewer) != nil ? .viewer : topRight }
     }
 
+    /// The viewer's header and the line under it, in a window without a title bar of its own.
+    static let viewerHeader: Double = 39
+
     /// Lays out `preset` in `bounds` with the parts in `shown`, at the lengths in `sizes` as far as there is room.
-    static func solve(_ preset: Preset, shown: Set<Region>, in bounds: CGRect, sizes: Sizes) -> Solution {
+    /// - Parameter header: how tall the viewer's header is, with the line under it: the least the viewer is given.
+    static func solve(_ preset: Preset, shown: Set<Region>, in bounds: CGRect, sizes: Sizes, header: Double = viewerHeader) -> Solution {
         var solution = Solution(bounds: bounds)
-        place(preset.plan, in: bounds, shown: shown, sizes: sizes, into: &solution)
+        place(preset.plan, in: bounds, shown: shown, sizes: sizes, header: header, into: &solution)
         return solution
     }
 
@@ -227,28 +233,28 @@ enum WindowLayout {
     }
 
     /// The least a node takes along `axis`.
-    private static func least(_ node: Node, _ axis: Axis, _ shown: Set<Region>) -> Double {
+    private static func least(_ node: Node, _ axis: Axis, _ shown: Set<Region>, _ header: Double) -> Double {
         switch node {
         case .leaf(let region):
-            return shown.contains(region) ? region.least(axis) : 0
+            return shown.contains(region) ? region.least(axis, header: header) : 0
         case .split(let along, let children):
-            let kids = children.filter { visible($0.node, shown) }.map { least($0.node, axis, shown) }
+            let kids = children.filter { visible($0.node, shown) }.map { least($0.node, axis, shown, header) }
             if kids.isEmpty { return 0 }
             return along == axis ? kids.reduce(0, +) + Double(kids.count - 1) : kids.max() ?? 0
         }
     }
 
-    private static func place(_ node: Node, in rect: CGRect, shown: Set<Region>, sizes: Sizes, into out: inout Solution) {
+    private static func place(_ node: Node, in rect: CGRect, shown: Set<Region>, sizes: Sizes, header: Double, into out: inout Solution) {
         guard case .split(let axis, let children) = node else {
             if case .leaf(let region) = node, shown.contains(region) { out.rects.append((region, rect)) }
             return
         }
         let kids = children.filter { visible($0.node, shown) }
         if kids.isEmpty { return }
-        if kids.count == 1 { return place(kids[0].node, in: rect, shown: shown, sizes: sizes, into: &out) }
+        if kids.count == 1 { return place(kids[0].node, in: rect, shown: shown, sizes: sizes, header: header, into: &out) }
         let flex = kids.firstIndex { if case .flex = $0.size { true } else { false } } ?? kids.count - 1
         let total = axis == .row ? Double(rect.width) : Double(rect.height)
-        let mins = kids.map { least($0.node, axis, shown) }
+        let mins = kids.map { least($0.node, axis, shown, header) }
         let space = total - Double(kids.count - 1)
         // Each length as set, within its range and no less than what it holds needs. When they leave the flexible
         // part less than it needs, each gives up the same share of what it has over its least, so a window made
@@ -279,7 +285,7 @@ enum WindowLayout {
             let length = lengths[i]
             let part = axis == .row ? CGRect(x: at, y: rect.minY, width: length, height: rect.height)
                                     : CGRect(x: rect.minX, y: at, width: rect.width, height: length)
-            place(kid.node, in: part, shown: shown, sizes: sizes, into: &out)
+            place(kid.node, in: part, shown: shown, sizes: sizes, header: header, into: &out)
             at += length
             guard i + 1 < kids.count else { continue }
             // The line belongs to the length on the far side of it from the flexible part.

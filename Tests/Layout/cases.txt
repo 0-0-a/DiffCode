@@ -7,7 +7,7 @@ viewer 542,0 758x579
 terminal 542,580 758x280
 | sidebarWidth 240,0 1x860 + 240 200...480
 | listWidth 541,0 1x860 + 300 236...620
-| terminalHeight 542,579 758x1 - 280 120...659
+| terminalHeight 542,579 758x1 - 280 120...820
 host viewer
 
 === standard, the terminals hidden: the viewer runs to the bottom
@@ -35,7 +35,7 @@ standard 1300x860 viewer terminal
 --->
 viewer 0,0 1300x579
 terminal 0,580 1300x280
-| terminalHeight 0,579 1300x1 - 280 120...659
+| terminalHeight 0,579 1300x1 - 280 120...820
 host viewer
 
 === standard, the list alone fills the window
@@ -52,16 +52,16 @@ list 241,0 1059x860
 | sidebarWidth 240,0 1x860 + 240 200...480
 host list
 
-=== standard, lengths set beyond what fits are kept to it
+=== standard, lengths set beyond what fits are kept to it: the viewer down to its header (#99)
 standard 1300x860 sidebar list viewer terminal sidebarWidth=900 listWidth=50 terminalHeight=2000
 --->
 sidebar 0,0 480x860
 list 481,0 236x860
-viewer 718,0 582x200
-terminal 718,201 582x659
+viewer 718,0 582x39
+terminal 718,40 582x820
 | sidebarWidth 480,0 1x860 + 480 200...480
 | listWidth 717,0 1x860 + 236 236...538
-| terminalHeight 718,200 582x1 - 659 120...659
+| terminalHeight 718,39 582x1 - 820 120...820
 host viewer
 
 === standard, a window too small for everything
@@ -69,11 +69,11 @@ standard 600x400 sidebar list viewer terminal
 --->
 sidebar 0,0 200x400
 list 201,0 236x400
-viewer 438,0 162x200
-terminal 438,201 162x199
+viewer 438,0 162x119
+terminal 438,120 162x280
 | sidebarWidth 200,0 1x400 + 200 200...200
 | listWidth 437,0 1x400 + 236 236...236
-| terminalHeight 438,200 162x1 - 199 120...199
+| terminalHeight 438,119 162x1 - 280 120...360
 host viewer
 
 === terminalBottom, everything shown
@@ -85,7 +85,7 @@ viewer 542,0 758x579
 terminal 0,580 1300x280
 | sidebarWidth 240,0 1x579 + 240 200...480
 | listWidth 541,0 1x579 + 300 236...620
-| terminalHeight 0,579 1300x1 - 280 120...659
+| terminalHeight 0,579 1300x1 - 280 120...719
 host viewer
 
 === terminalBottom, the viewer hidden: the list takes its place
@@ -168,7 +168,7 @@ viewer 241,0 758x579
 terminal 241,580 758x280
 list 1000,0 300x860
 | sidebarWidth 240,0 1x860 + 240 200...480
-| terminalHeight 241,579 758x1 - 280 120...659
+| terminalHeight 241,579 758x1 - 280 120...820
 | listWidth 999,0 1x860 - 300 236...620
 host viewer
 
@@ -186,7 +186,7 @@ listRight 1300x860 list viewer terminal
 viewer 0,0 999x579
 terminal 0,580 999x280
 list 1000,0 300x860
-| terminalHeight 0,579 999x1 - 280 120...659
+| terminalHeight 0,579 999x1 - 280 120...820
 | listWidth 999,0 1x860 - 300 236...620
 host viewer
 
@@ -198,8 +198,8 @@ list 241,0 1059x260
 viewer 241,261 1059x318
 terminal 241,580 1059x280
 | sidebarWidth 240,0 1x860 + 240 200...480
-| listHeight 241,260 1059x1 + 260 120...378
-| terminalHeight 241,579 1059x1 - 280 120...398
+| listHeight 241,260 1059x1 + 260 120...539
+| terminalHeight 241,579 1059x1 - 280 120...559
 host viewer
 
 === listTop, the viewer hidden: the terminals take its place
@@ -219,7 +219,7 @@ sidebar 0,0 240x860
 list 241,0 1059x300
 viewer 241,301 1059x559
 | sidebarWidth 240,0 1x860 + 240 200...480
-| listHeight 241,300 1059x1 + 300 120...659
+| listHeight 241,300 1059x1 + 300 120...820
 host viewer
 
 === compact, everything shown
@@ -231,7 +231,7 @@ viewer 301,0 999x579
 terminal 301,580 999x280
 | sidebarHeight 0,320 300x1 + 320 140...739
 | columnWidth 300,0 1x860 + 300 236...620
-| terminalHeight 301,579 999x1 - 280 120...659
+| terminalHeight 301,579 999x1 - 280 120...820
 host viewer
 
 === compact, the sidebar hidden: the list takes the column
@@ -241,7 +241,7 @@ list 0,0 300x860
 viewer 301,0 999x579
 terminal 301,580 999x280
 | columnWidth 300,0 1x860 + 300 236...620
-| terminalHeight 301,579 999x1 - 280 120...659
+| terminalHeight 301,579 999x1 - 280 120...820
 host viewer
 
 === compact, the list hidden: the sidebar takes the column
@@ -251,7 +251,7 @@ sidebar 0,0 300x860
 viewer 301,0 999x579
 terminal 301,580 999x280
 | columnWidth 300,0 1x860 + 300 236...620
-| terminalHeight 301,579 999x1 - 280 120...659
+| terminalHeight 301,579 999x1 - 280 120...820
 host viewer
 
 === compact, the viewer hidden

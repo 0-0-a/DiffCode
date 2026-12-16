@@ -42,7 +42,7 @@ impl App {
     /// The plan with what shows, at a size where everything fits: what lies in which corner does not depend on how big
     /// the window is.
     pub fn layout_shape(&self) -> Solution {
-        layout::solve(self.settings.layout, &self.shown_regions(), Rect::new(0.0, 0.0, 4000.0, 3000.0), &self.settings.sizes)
+        layout::solve(self.settings.layout, &self.shown_regions(), Rect::new(0.0, 0.0, 4000.0, 3000.0), &self.settings.sizes, layout::VIEWER_HEADER)
     }
 
     /// The part's header carries the switches: the viewer's, or with the viewer hidden, the top right one.

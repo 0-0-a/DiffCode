@@ -61,7 +61,8 @@ pub fn root(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform) {
 
     // The parts that show, where the floor plan puts them (#43).
     let preset = app.settings.layout;
-    let layout = layout::solve(preset, &app.shown_regions(), content, &app.settings.sizes);
+    // The viewer's header is as tall as the interface is big (#99): `viewer_panel` takes it, and the line under it.
+    let layout = layout::solve(preset, &app.shown_regions(), content, &app.settings.sizes, ui.theme.s(38.0) + 1.0);
     let project = app.current_project().map(|p| p.id);
     // Maximized (or on its way there and back), the terminal panel is drawn over everything else, after it.
     let over = project.is_some() && (app.terminals.maximized || app.terminals.motion.is_some());

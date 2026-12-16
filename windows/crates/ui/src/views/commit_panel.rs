@@ -184,29 +184,6 @@ pub fn commit_panel(app: &mut App, _vs: &mut ViewState, ui: &mut Ui, platform: &
         }
     }
 
-    // Amend and taking back the last commit on the left, Commit on the right.
-    let mut x = buttons.x;
-    let cy = buttons.center().y;
-    if s.operation.is_none() && (!is_initial || raw_amend) {
-        let label = l("Amend", "修改上次提交");
-        let font = t.font(11.5);
-        let w = t.s(4.0) + t.s(16.0) + t.s(4.0) + ui.text_width(&label, font).ceil();
-        let area = Rect::new(x, buttons.y, w, buttons.h);
-        let r = ui.interact(Id::new("amend"), area);
-        draw_checkbox(ui, Rect::new(x + t.s(4.0), buttons.y, t.s(16.0), buttons.h), if raw_amend { Check::On } else { Check::Off }, true, r.hovered);
-        ui.label_with(Rect::new(x + t.s(24.0), buttons.y, w - t.s(24.0) + 1.0, buttons.h), &label, font, t.text2, Align::Left, Overflow::Clip);
-        ui.tooltip(
-            &r,
-            &l(
-                "Replace the last commit with this one: its changes plus the ticked files, with this message",
-                "用这次提交替换上一次提交：保留它的改动，加上勾选的文件，并使用这里的提交说明",
-            ),
-        );
-        if r.clicked {
-            app.set_amend(!raw_amend, id);
-        }
-        x += w + t.s(8.0);
-    }
     let title = if s.operation == Some(RepoOperation::Merge) {
         l("Commit Merge", "提交合并")
     } else if s.amend {
@@ -220,10 +197,46 @@ pub fn commit_panel(app: &mut App, _vs: &mut ViewState, ui: &mut Ui, platform: &
     let spin = if committing { t.s(12.0) + t.s(6.0) } else { 0.0 };
     let tw = ui.text_width(&title, font).ceil();
     let hw = ui.text_width(hint, hint_font).ceil();
-    let w = t.s(11.0) + spin + tw + t.s(6.0) + hw + t.s(9.0);
     // Commit, and joined to it a ▾ with the other ways to commit (#68): Commit and Push.
     let chevron_w = t.s(20.0);
+    let ai_w = if s.operation.is_none() { t.s(4.0) + t.s(26.0) } else { 0.0 };
+    // In a narrow column or a big interface the button drops its shortcut before the AI button left of it would run
+    // into Amend, and then Amend is only its box.
+    let amend_shown = s.operation.is_none() && (!is_initial || raw_amend);
+    let amend_label = l("Amend", "修改上次提交");
+    let amend_font = t.font(11.5);
+    let amend_full = t.s(4.0) + t.s(16.0) + t.s(4.0) + ui.text_width(&amend_label, amend_font).ceil();
+    let left = if amend_shown { amend_full + t.s(8.0) } else { 0.0 };
+    let with_hint = t.s(11.0) + spin + tw + t.s(6.0) + hw + t.s(9.0);
+    let show_hint = buttons.x + left + ai_w + t.s(6.0) + with_hint + chevron_w <= buttons.right();
+    let w = if show_hint { with_hint } else { t.s(11.0) + spin + tw + t.s(11.0) };
     let pill = Rect::new(buttons.right() - w - chevron_w, buttons.y, w + chevron_w, buttons.h);
+    // Amend and taking back the last commit on the left, Commit on the right.
+    let mut x = buttons.x;
+    let cy = buttons.center().y;
+    if amend_shown {
+        let label = amend_label;
+        let font = amend_font;
+        let named = amend_full <= pill.x - ai_w - t.s(6.0) - x;
+        let w = if named { amend_full } else { t.s(24.0) };
+        let area = Rect::new(x, buttons.y, w, buttons.h);
+        let r = ui.interact(Id::new("amend"), area);
+        draw_checkbox(ui, Rect::new(x + t.s(4.0), buttons.y, t.s(16.0), buttons.h), if raw_amend { Check::On } else { Check::Off }, true, r.hovered);
+        if named {
+            ui.label_with(Rect::new(x + t.s(24.0), buttons.y, w - t.s(24.0) + 1.0, buttons.h), &label, font, t.text2, Align::Left, Overflow::Clip);
+        }
+        let tip = l(
+            "Replace the last commit with this one: its changes plus the ticked files, with this message",
+            "用这次提交替换上一次提交：保留它的改动，加上勾选的文件，并使用这里的提交说明",
+        );
+        // Without its name, the tip says what it is.
+        ui.tooltip(&r, &if named { tip } else { format!("{label} · {tip}") });
+        if r.clicked {
+            app.set_amend(!raw_amend, id);
+        }
+        x += w + t.s(8.0);
+    }
+
     let cb = Rect::new(pill.x, buttons.y, w, buttons.h);
     let chevron = Rect::new(cb.right(), buttons.y, chevron_w, buttons.h);
     // Where the buttons on the right begin (the AI button sits left of Commit): Undo must stop short of them.
@@ -290,7 +303,9 @@ pub fn commit_panel(app: &mut App, _vs: &mut ViewState, ui: &mut Ui, platform: &
     }
     ui.label_with(Rect::new(bx, cb.y, tw + 1.0, cb.h), &title, font, t.on_accent, Align::Left, Overflow::Clip);
     bx += tw + t.s(6.0);
-    ui.label_with(Rect::new(bx, cb.y, hw + 1.0, cb.h), hint, hint_font, t.on_accent.alpha(0.65), Align::Left, Overflow::Clip);
+    if show_hint {
+        ui.label_with(Rect::new(bx, cb.y, hw + 1.0, cb.h), hint, hint_font, t.on_accent.alpha(0.65), Align::Left, Overflow::Clip);
+    }
     let tip = if let Some(operation) = s.operation {
         if operation != RepoOperation::Merge {
             let command = operation.command();

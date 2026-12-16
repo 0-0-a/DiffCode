@@ -16,7 +16,7 @@ struct RootView: View {
                 let tabs = store.tabsHeight
                 let bounds = CGRect(x: 0, y: 0, width: proxy.size.width, height: max(0, proxy.size.height - tabs))
                 let layout = WindowLayout.solve(store.settings.layout, shown: store.shownRegions, in: bounds,
-                                                sizes: store.settings.layoutSizes)
+                                                sizes: store.settings.layoutSizes, header: store.titlebarHeight + 1)
                 ZStack(alignment: .topLeading) {
                     parts(layout, bounds: bounds)
                         .onChange(of: layout.rect(.viewer)) { _, rect in

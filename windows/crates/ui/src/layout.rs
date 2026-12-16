@@ -32,15 +32,17 @@ impl Region {
         }
     }
 
-    /// The least it is given across the split it is in: wide in a row, tall in a column.
-    fn least(self, axis: Axis) -> f32 {
+    /// The least it is given across the split it is in: wide in a row, tall in a column. Above or below another part
+    /// the viewer may be as short as its `header` (#99): a terminal dragged up over it leaves the file's name and the
+    /// buttons.
+    fn least(self, axis: Axis, header: f32) -> f32 {
         match (self, axis) {
             (Region::Sidebar, Axis::Row) => 200.0,
             (Region::Sidebar, Axis::Column) => 140.0,
             (Region::List, Axis::Row) => 236.0,
             (Region::List, Axis::Column) => 120.0,
             (Region::Viewer, Axis::Row) => 280.0,
-            (Region::Viewer, Axis::Column) => 200.0,
+            (Region::Viewer, Axis::Column) => header,
             (Region::Terminal, Axis::Row) => 200.0,
             (Region::Terminal, Axis::Column) => 120.0,
         }
@@ -380,10 +382,14 @@ impl Solution {
     }
 }
 
+/// The viewer's header and the line under it, at the interface's usual size.
+pub const VIEWER_HEADER: f32 = 39.0;
+
 /// Lays out `preset` in `bounds` with the parts in `shown`, at the lengths in `sizes` as far as there is room.
-pub fn solve(preset: Preset, shown: &[Region], bounds: Rect, sizes: &Sizes) -> Solution {
+/// `header` is how tall the viewer's header is, with the line under it: the least the viewer is given.
+pub fn solve(preset: Preset, shown: &[Region], bounds: Rect, sizes: &Sizes, header: f32) -> Solution {
     let mut solution = Solution { bounds, ..Solution::default() };
-    place(&preset.plan(), bounds, shown, sizes, &mut solution);
+    place(&preset.plan(), bounds, shown, sizes, header, &mut solution);
     solution
 }
 
@@ -395,14 +401,14 @@ fn visible(node: &Node, shown: &[Region]) -> bool {
 }
 
 /// The least a node takes along `axis`.
-fn least(node: &Node, axis: Axis, shown: &[Region]) -> f32 {
+fn least(node: &Node, axis: Axis, shown: &[Region], header: f32) -> f32 {
     match node {
         Node::Leaf(region) => {
-            if shown.contains(region) { region.least(axis) } else { 0.0 }
+            if shown.contains(region) { region.least(axis, header) } else { 0.0 }
         }
         Node::Split(along, children) => {
             let kids: Vec<f32> =
-                children.iter().filter(|(c, _)| visible(c, shown)).map(|(c, _)| least(c, axis, shown)).collect();
+                children.iter().filter(|(c, _)| visible(c, shown)).map(|(c, _)| least(c, axis, shown, header)).collect();
             if kids.is_empty() {
                 0.0
             } else if *along == axis {
@@ -414,7 +420,7 @@ fn least(node: &Node, axis: Axis, shown: &[Region]) -> f32 {
     }
 }
 
-fn place(node: &Node, rect: Rect, shown: &[Region], sizes: &Sizes, out: &mut Solution) {
+fn place(node: &Node, rect: Rect, shown: &[Region], sizes: &Sizes, header: f32, out: &mut Solution) {
     let (axis, children) = match node {
         Node::Leaf(region) => {
             if shown.contains(region) {
@@ -427,12 +433,12 @@ fn place(node: &Node, rect: Rect, shown: &[Region], sizes: &Sizes, out: &mut Sol
     let kids: Vec<&(Node, Size)> = children.iter().filter(|(c, _)| visible(c, shown)).collect();
     match kids.len() {
         0 => return,
-        1 => return place(&kids[0].0, rect, shown, sizes, out),
+        1 => return place(&kids[0].0, rect, shown, sizes, header, out),
         _ => {}
     }
     let flex = kids.iter().position(|(_, s)| matches!(s, Size::Flex)).unwrap_or(kids.len() - 1);
     let total = if axis == Axis::Row { rect.w } else { rect.h };
-    let mins: Vec<f32> = kids.iter().map(|(c, _)| least(c, axis, shown)).collect();
+    let mins: Vec<f32> = kids.iter().map(|(c, _)| least(c, axis, shown, header)).collect();
     let space = total - (kids.len() - 1) as f32;
     // Each length as set, within its range and no less than what it holds needs. When they leave the flexible part
     // less than it needs, each gives up the same share of what it has over its least, so a window made narrower
@@ -469,7 +475,7 @@ fn place(node: &Node, rect: Rect, shown: &[Region], sizes: &Sizes, out: &mut Sol
             Axis::Row => Rect::new(at, rect.y, length, rect.h),
             Axis::Column => Rect::new(rect.x, at, rect.w, length),
         };
-        place(child, part, shown, sizes, out);
+        place(child, part, shown, sizes, header, out);
         at += length;
         if i + 1 < kids.len() {
             // The line belongs to the length on the far side of it from the flexible part.
@@ -527,7 +533,7 @@ mod tests {
                 shown.push(*Region::ALL.iter().find(|r| r.key() == word).expect("a known part"));
             }
         }
-        describe(&solve(preset, &shown, bounds, &sizes))
+        describe(&solve(preset, &shown, bounds, &sizes, VIEWER_HEADER))
     }
 
     const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Layout/cases.txt");
@@ -559,7 +565,7 @@ mod tests {
     fn every_plan_has_every_part_once() {
         let bounds = Rect::new(0.0, 0.0, 1600.0, 1000.0);
         for preset in Preset::ALL {
-            let s = solve(preset, &Region::ALL, bounds, &Sizes::default());
+            let s = solve(preset, &Region::ALL, bounds, &Sizes::default(), VIEWER_HEADER);
             for region in Region::ALL {
                 assert_eq!(s.rects.iter().filter(|(r, _)| *r == region).count(), 1, "{preset:?} {region:?}");
             }
@@ -575,7 +581,7 @@ mod tests {
         for preset in Preset::ALL {
             for hidden in Region::ALL {
                 let shown: Vec<Region> = Region::ALL.into_iter().filter(|r| *r != hidden).collect();
-                let s = solve(preset, &shown, bounds, &Sizes::default());
+                let s = solve(preset, &shown, bounds, &Sizes::default(), VIEWER_HEADER);
                 assert!(s.rect(hidden).is_none());
                 let area: f32 = s.rects.iter().map(|(_, r)| r.w * r.h).sum::<f32>() + s.dividers.iter().map(|d| d.line.w * d.line.h).sum::<f32>();
                 assert!((area - bounds.w * bounds.h).abs() < 0.5, "{preset:?} without {hidden:?}");
@@ -585,11 +591,28 @@ mod tests {
 
     #[test]
     fn dragging_keeps_to_the_room_there_is() {
-        let s = solve(Preset::Standard, &Region::ALL, Rect::new(0.0, 0.0, 1300.0, 860.0), &Sizes::default());
+        let s = solve(Preset::Standard, &Region::ALL, Rect::new(0.0, 0.0, 1300.0, 860.0), &Sizes::default(), VIEWER_HEADER);
         let terminal = s.dividers.iter().find(|d| d.key == SizeKey::TerminalHeight).unwrap();
         // Up makes the terminals taller, as far as the viewer's least.
         assert_eq!(terminal.dragged(280.0, -100.0), 380.0);
         assert_eq!(terminal.dragged(280.0, -10_000.0), terminal.most);
         assert_eq!(terminal.dragged(280.0, 10_000.0), 120.0);
+    }
+
+    /// Dragged up, the terminals cover the viewer but for its header, however tall the interface makes it (#99); the
+    /// sidebar and the list beside them stay as they are.
+    #[test]
+    fn the_terminals_may_cover_the_viewer_but_for_its_header() {
+        let bounds = Rect::new(0.0, 0.0, 1300.0, 860.0);
+        let s = solve(Preset::Standard, &Region::ALL, bounds, &Sizes::default(), 53.0);
+        let terminal = s.dividers.iter().find(|d| d.key == SizeKey::TerminalHeight).unwrap();
+        let most = terminal.dragged(280.0, -10_000.0);
+        assert_eq!(most, 860.0 - 53.0 - 1.0);
+        let mut sizes = Sizes::default();
+        *sizes.get_mut(SizeKey::TerminalHeight) = most;
+        let covered = solve(Preset::Standard, &Region::ALL, bounds, &sizes, 53.0);
+        assert_eq!(covered.rect(Region::Viewer).map(|r| r.h), Some(53.0));
+        assert_eq!(covered.rect(Region::Sidebar).map(|r| r.h), Some(860.0));
+        assert_eq!(covered.rect(Region::List).map(|r| r.h), Some(860.0));
     }
 }

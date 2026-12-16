@@ -876,7 +876,7 @@ enum DebugHooks {
             // Where the dividers are in this window (points from the top-left), and which window has the keyboard.
             if let bounds = store.window?.contentView?.bounds {
                 let solved = WindowLayout.solve(store.settings.layout, shown: store.shownRegions, in: CGRect(origin: .zero, size: bounds.size),
-                                                sizes: store.settings.layoutSizes)
+                                                sizes: store.settings.layoutSizes, header: store.titlebarHeight + 1)
                 let lines = solved.dividers.map { "\($0.key)@\(Int($0.line.midX)),\(Int($0.line.midY))=\(Int($0.length))" }.joined(separator: " ")
                 let key = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"
                 FileHandle.standardError.write(Data("  dividers: \(lines) key=\(key)\n".utf8))
