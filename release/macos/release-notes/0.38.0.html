@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>DiffCode 0.38.0</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 12px 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd, code { font: 12px ui-monospace, Menlo, monospace; }
+  hr { border: none; border-top: 1px solid rgba(128, 128, 128, 0.35); margin: 14px 0; }
+</style>
+</head>
+<body>
+<h2>DiffCode 0.38.0</h2>
+
+<h3>新功能</h3>
+<ul>
+  <li><b>「历史」列表里画出分支和合并的图线。</b>每个提交左边有和 Git 树一样的线，选「所有分支」时各分支各占一列；搜索、按作者筛选和看单个文件的历史时不画。</li>
+  <li><b>推送前能看到改了哪些文件。</b>推送确认框在提交下面列出这些提交合在一起改动的文件和增删行数；点「查看改动」，「历史」只列出要推送的提交并全部选中，看完在列表顶上推送。</li>
+  <li><b>可以选终端用哪个 shell。</b>设置 › Git 与工具 › 终端 shell：列出 <code>/etc/shells</code> 里的 zsh、bash、fish 等，也可以填自定义命令；「自动」就是原来的登录 shell。</li>
+  <li><b>终端能一直往上拖，拖到 diff 区只剩标题栏。</b>文件名和按钮还在，侧边栏和「变更」列表不动。</li>
+</ul>
+
+<hr>
+
+<h3>New</h3>
+<ul>
+  <li><b>Branch and merge lines in the Log.</b> Each commit has the same lines beside it as in the Git graph, a lane for each branch under All Branches; not while searching, filtering by author or showing one file's history.</li>
+  <li><b>See which files a push changes before it goes.</b> The push confirmation lists, under the commits, the files they change together with the lines added and removed; View Changes lists just those commits in the Log, all picked, and you push from the bar above it.</li>
+  <li><b>Choose the shell terminals run.</b> Settings › Git &amp; Tools › Terminal shell lists zsh, bash, fish and the others in <code>/etc/shells</code>, or takes a command of your own; Automatic is the login shell, as before.</li>
+  <li><b>The terminal can be dragged up until only the diff's header is left.</b> The file name and buttons stay; the sidebar and the Changes list do not move.</li>
+</ul>
+</body>
+</html>
