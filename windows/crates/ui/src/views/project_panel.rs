@@ -12,7 +12,7 @@ use crate::app::settings::AuthorAvatars;
 use crate::app::{ids, App, MenuItem, PlatformRequest};
 use crate::canvas::Inclusion;
 use crate::core::git::{ChangeKind, Commit, FileChange, IndexShare, LogAuthor};
-use crate::core::history::{GitRef, RefKind, RefLabel, RefLabelKind};
+use crate::core::history::{GitRef, GraphRow, RefKind, RefLabel, RefLabelKind};
 use crate::core::history_edits::StashEntry;
 use crate::core::lang::l;
 use crate::core::lf;
@@ -1462,10 +1462,16 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
     let list_id = ids::list();
     let view = ListView::new(list_id, area, row_h, &row_ids, selected.as_deref()).multi(&multi);
     let (unpushed, on_github, avatars) = (p.unpushed.clone(), p.on_github, app.settings.author_avatars);
-    let result = components::list(ui, vs.list(list_id.with(("log", id))), view, |ui, i, r, _, _| {
+    // The lines between the commits (#94), when the Log lists commits that join up.
+    let graph = app.project_mut(id).and_then(|p| p.log_graph()).filter(|g| g.len() == commits.len());
+    let lanes = graph.as_ref().map(|g| super::git_graph::log_lanes(g.iter().map(|r| r.width as usize).max().unwrap_or(1), area.w, t.s(14.0)));
+    let result = components::list(ui, vs.list(list_id.with(("log", id))), view, |ui, i, r, selected, focused| {
         let commit = &commits[i];
         let avatar = (avatars != AuthorAvatars::Off).then(|| app.author_picture(&commit.email, on_github));
-        commit_row(ui, commit, r, unpushed.contains(&commit.hash), avatar);
+        // A hollow dot is filled with what the row is drawn on.
+        let under = if selected && focused { t.selection.over(t.panel) } else if selected { t.hover.over(t.panel) } else { t.panel };
+        let lines = graph.as_ref().zip(lanes).map(|(g, n)| (&g[i], n, under));
+        commit_row(ui, commit, r, unpushed.contains(&commit.hash), avatar, lines);
     });
     // The whole message, who and when, on a card (#55).
     if let Some((i, rect)) = super::git_graph::hovered_row(ui, vs, area, list_id.with(("log", id)), commits.len(), row_h) {
@@ -1617,9 +1623,15 @@ fn message_divider(app: &mut App, ui: &mut Ui, rect: Rect, line_y: f32, shown: f
 
 /// A commit of the Log: its labels and subject, then who, when and its hash. `unpushed`: on no remote yet (#82);
 /// `avatar`: the author's picture, or None for the letter, when Settings shows one.
-fn commit_row(ui: &mut Ui, commit: &Commit, rect: Rect, unpushed: bool, avatar: Option<Option<ImageSource>>) {
+/// `graph`: the row's slice of the lines between the commits (#94), how many lanes show, and what the row is drawn on.
+fn commit_row(ui: &mut Ui, commit: &Commit, rect: Rect, unpushed: bool, avatar: Option<Option<ImageSource>>, graph: Option<(&GraphRow, usize, Color)>) {
     let t = ui.theme;
     let mut x0 = rect.x + t.s(14.0);
+    if let Some((row, lanes, under)) = graph {
+        let lanes_rect = Rect::new(rect.x + t.s(6.0), rect.y, super::git_graph::lanes_width(ui, lanes), rect.h);
+        ui.clipped(lanes_rect, |ui| super::git_graph::draw_lanes(ui, row, lanes_rect.x, rect, under));
+        x0 = lanes_rect.right() + t.s(4.0);
+    }
     let right = rect.right() - t.s(14.0);
     let line1 = Rect::new(x0, rect.y + t.s(5.0), right - x0, t.s(18.0));
     labels_and_subject(ui, &commit.refs, &commit.subject, line1, t.s(5.0));

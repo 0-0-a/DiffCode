@@ -679,6 +679,8 @@ struct GraphLanes: NSViewRepresentable {
     weak var model: GitGraphModel?
     /// The row's labels and where they are in it.
     var chips: [Chip] = []
+    /// What hollow dots are filled with: what the row is drawn on.
+    var fill: NSColor?
 
     struct Chip: Equatable {
         var labels: [RefLabel]
@@ -725,6 +727,9 @@ struct GraphLanes: NSViewRepresentable {
         }
         weak var model: GitGraphModel?
         var chips: [Chip] = []
+        var fill: NSColor? {
+            didSet { if fill != oldValue { needsDisplay = true } }
+        }
         private var drawnSize: CGSize = .zero
 
         override init(frame: NSRect) {
@@ -742,7 +747,8 @@ struct GraphLanes: NSViewRepresentable {
         /// `label(under:)` asks, a point on a label stops here too.
         override func hitTest(_ point: NSPoint) -> NSView? {
             if Self.probing { return chip(at: convert(point, from: superview)) != nil ? super.hitTest(point) : nil }
-            guard let event = NSApp.currentEvent else { return nil }
+            // In the Log (#94) the row has a menu of its own.
+            guard model != nil, let event = NSApp.currentEvent else { return nil }
             let wantsMenu = event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
             return wantsMenu ? super.hitTest(point) : nil
         }
@@ -854,7 +860,7 @@ struct GraphLanes: NSViewRepresentable {
                 shape.lineWidth = width
                 column.addSublayer(shape)
             }
-            let background = Palette.window.cgColor
+            let background = (fill ?? Palette.window).cgColor
             if row.commit.refs.contains(where: { $0 == "HEAD" || $0.hasPrefix("HEAD -> ") }) {
                 // The checked-out commit: a ring around the dot.
                 dot(circle(5.5), fill: background, stroke: color, width: 2)
@@ -879,5 +885,6 @@ struct GraphLanes: NSViewRepresentable {
         view.lanes = lanes
         view.model = model
         view.chips = chips
+        view.fill = fill
     }
 }

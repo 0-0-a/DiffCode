@@ -18,6 +18,15 @@ func L(_ en: String, _ zh: String) -> String { Localization.isChinese ? zh : en 
 // MARK: - Colours
 
 extension NSColor {
+    /// This colour laid over `under`, as one opaque colour: a see-through selection over the list it is drawn on.
+    func over(_ under: NSColor) -> NSColor {
+        guard let top = usingColorSpace(.sRGB), let bottom = under.usingColorSpace(.sRGB) else { return self }
+        let a = top.alphaComponent
+        func mix(_ t: CGFloat, _ b: CGFloat) -> CGFloat { t * a + b * (1 - a) }
+        return NSColor(srgbRed: mix(top.redComponent, bottom.redComponent), green: mix(top.greenComponent, bottom.greenComponent),
+                       blue: mix(top.blueComponent, bottom.blueComponent), alpha: 1)
+    }
+
     convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)

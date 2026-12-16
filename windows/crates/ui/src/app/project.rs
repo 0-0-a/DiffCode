@@ -232,6 +232,8 @@ pub struct Project {
     pub me: Option<git::LogAuthor>,
     /// What `log_authors` was read for: the Log's scope at a HEAD.
     log_authors_key: Option<String>,
+    /// The Log's commits as a graph (#94), and what they were when it was worked out.
+    log_graph: Option<(u64, std::sync::Arc<Vec<history::GraphRow>>)>,
     pub has_more_commits: bool,
     pub is_loading_log: bool,
     pub selected_commit_id: Option<String>,
@@ -361,6 +363,7 @@ impl Project {
             log_authors: Vec::new(),
             me: None,
             log_authors_key: None,
+            log_graph: None,
             has_more_commits: true,
             is_loading_log: false,
             selected_commit_id: None,
@@ -850,6 +853,30 @@ impl Project {
     }
 
     /// Reads who wrote what the Log lists, for its author menu (#58), unless that is known for this scope and HEAD.
+    /// The lines between the Log's commits (#94), one row for each; None while the Log lists only what a search, an
+    /// author or a file's history picks, whose commits do not join up. Worked out again only when the commits, or the
+    /// labels on them, change.
+    pub fn log_graph(&mut self) -> Option<std::sync::Arc<Vec<history::GraphRow>>> {
+        if self.history.is_some() || self.log_author.is_some() || !self.log_query.text.trim().is_empty() || self.commits.is_empty() {
+            return None;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for c in &self.commits {
+            c.hash.hash(&mut hasher);
+            c.refs.hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        if let Some((k, rows)) = &self.log_graph {
+            if *k == key {
+                return Some(rows.clone());
+            }
+        }
+        let rows = std::sync::Arc::new(history::graph_layout(self.commits.clone()));
+        self.log_graph = Some((key, rows.clone()));
+        Some(rows)
+    }
+
     pub fn load_log_authors(&mut self) {
         let scope = self.log_scope();
         let key = format!("{}@{}", scope.join(" "), self.status.head_oid.as_deref().unwrap_or("-"));
@@ -1358,4 +1385,65 @@ pub fn short_ref_name(r: &str) -> String {
         }
     }
     r.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(hash: &str, parents: &[&str], refs: &[&str]) -> Commit {
+        Commit {
+            hash: hash.into(),
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            author: "Test Author".into(),
+            email: "test@example.com".into(),
+            date: 0,
+            refs: refs.iter().map(|r| r.to_string()).collect(),
+            subject: hash.into(),
+            body: String::new(),
+        }
+    }
+
+    /// A merge of a side branch: c merges b into a.
+    fn merged() -> Vec<Commit> {
+        vec![commit("c", &["a", "b"], &["HEAD -> refs/heads/main"]), commit("b", &["r"], &[]), commit("a", &["r"], &[]), commit("r", &[], &[])]
+    }
+
+    #[test]
+    fn each_commit_has_its_row_in_the_log_graph() {
+        let mut p = Project::new(1, PathBuf::from("/tmp/app"));
+        p.commits = merged();
+        let graph = p.log_graph().expect("a graph");
+        assert_eq!(graph.len(), 4);
+        assert_eq!(graph.iter().map(|r| r.width).max(), Some(2));
+        assert_eq!(graph[1].column, 1, "the side branch in a lane of its own");
+        assert_eq!(graph[2].column, 0);
+    }
+
+    #[test]
+    fn only_commits_that_join_up_have_lines() {
+        let mut p = Project::new(1, PathBuf::from("/tmp/app"));
+        p.commits = merged();
+        p.log_query.set_text("menu");
+        assert!(p.log_graph().is_none(), "a search");
+        p.log_query.set_text("  ");
+        assert!(p.log_graph().is_some());
+        p.log_author = Some(git::LogAuthor { name: "Test Author".into(), email: "test@example.com".into(), commits: 4 });
+        assert!(p.log_graph().is_none(), "one author's");
+        p.log_author = None;
+        p.commits.clear();
+        assert!(p.log_graph().is_none());
+    }
+
+    /// Worked out again when the commits change, or the labels on them.
+    #[test]
+    fn a_new_commit_is_drawn() {
+        let mut p = Project::new(1, PathBuf::from("/tmp/app"));
+        p.commits = merged();
+        assert_eq!(p.log_graph().unwrap().len(), 4);
+        p.commits.insert(0, commit("d", &["c"], &[]));
+        assert_eq!(p.log_graph().unwrap()[0].commit.hash, "d");
+        p.commits[0].refs = vec!["HEAD -> refs/heads/main".into()];
+        assert_eq!(p.log_graph().unwrap()[0].commit.refs, ["HEAD -> refs/heads/main"]);
+    }
 }

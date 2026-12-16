@@ -742,7 +742,7 @@ fn commit_graph(app: &mut App, vs: &mut ViewState, ui: &mut Ui, area: Rect) {
     }
 }
 
-fn lanes_width(ui: &Ui, lanes: usize) -> f32 {
+pub fn lanes_width(ui: &Ui, lanes: usize) -> f32 {
     lanes as f32 * ui.theme.s(14.0) + 6.0
 }
 
@@ -752,6 +752,12 @@ fn lanes_width(ui: &Ui, lanes: usize) -> f32 {
 fn shown_lanes(needed: usize, width: f32, lane: f32) -> usize {
     let fit = ((width / 3.0 - 6.0) / lane).floor().max(0.0) as usize;
     needed.min(fit.max(12)).max(1)
+}
+
+/// The same for the Log's list (#94), narrower than the graph: what fits in a quarter of it, and at least 2.
+pub fn log_lanes(needed: usize, width: f32, lane: f32) -> usize {
+    let fit = ((width / 4.0 - 6.0) / lane).floor().max(0.0) as usize;
+    needed.min(fit.max(2)).max(1)
 }
 
 /// Draws a commit's row. `unpushed`: on no remote yet (#82); `avatar`: the author's picture, or None for the letter,
@@ -788,12 +794,13 @@ fn graph_row(ui: &mut Ui, row: &GraphRow, lanes: usize, rect: Rect, date: &str, 
     let x = lanes_rect.right() + t.s(8.0);
     let chips = labels_and_subject(ui, &commit.refs, &commit.subject, Rect::new(x, rect.y, (right - x).max(0.0), rect.h), t.s(8.0));
 
-    ui.clipped(lanes_rect, |ui| draw_lanes(ui, row, lanes_rect.x, rect));
+    ui.clipped(lanes_rect, |ui| draw_lanes(ui, row, lanes_rect.x, rect, ui.theme.elevated));
     chips
 }
 
-/// One row's slice of the graph. Rows are drawn independently; their lines meet at the row edges.
-fn draw_lanes(ui: &mut Ui, row: &GraphRow, inset: f32, rect: Rect) {
+/// One row's slice of the graph. Rows are drawn independently; their lines meet at the row edges. `background`: what
+/// the row is drawn on, which hollow dots are filled with.
+pub fn draw_lanes(ui: &mut Ui, row: &GraphRow, inset: f32, rect: Rect, background: Color) {
     let t = ui.theme;
     let lane = t.s(14.0);
     let x = |i: u16| inset + 3.0 + lane * (i as f32 + 0.5);
@@ -832,7 +839,6 @@ fn draw_lanes(ui: &mut Ui, row: &GraphRow, inset: f32, rect: Rect) {
 
     let center = Point::new(x(row.column), mid);
     let color = t.lane(row.color);
-    let background = t.elevated;
     let is_head = row.commit.refs.iter().any(|r| r == "HEAD" || r.starts_with("HEAD -> "));
     if is_head {
         // The checked-out commit: a ring around the dot.
@@ -1019,6 +1025,10 @@ mod tests {
         // Room for 16 lanes in a third of the width.
         let width = 3.0 * (6.0 + 16.0 * 14.0) + 1.0;
         assert_eq!(shown_lanes(5, width, 14.0), 5);
+        // The Log's list keeps them to a quarter of it (#94), but always shows 2.
+        assert_eq!(log_lanes(1, 300.0, 14.0), 1);
+        assert_eq!(log_lanes(9, 300.0, 14.0), 4);
+        assert_eq!(log_lanes(9, 100.0, 14.0), 2);
         assert_eq!(shown_lanes(30, width, 14.0), 16);
         // Never fewer than 12, however narrow; never more than there are.
         assert_eq!(shown_lanes(30, 200.0, 14.0), 12);

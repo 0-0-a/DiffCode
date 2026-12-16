@@ -65,6 +65,28 @@ struct LogRange: Equatable {
     var revisions: [String] { [include, "^" + exclude] }
 }
 
+/// The lines between the Log's commits (#94).
+struct LogGraph {
+    var rows: [GraphRow]
+    /// Lanes the widest row touches.
+    var lanes: Int
+    private var index: [String: Int]
+
+    init(rows: [GraphRow]) {
+        self.rows = rows
+        lanes = rows.map(\.width).max() ?? 1
+        index = Dictionary(rows.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func row(_ hash: String) -> GraphRow? { index[hash].map { rows[$0] } }
+
+    /// Of the lanes, how many the Log's list `width` wide shows: what fits in a quarter of it, and at least 2.
+    static func shown(needed: Int, width: CGFloat, lane: CGFloat) -> Int {
+        let fit = Int(((width / 4 - 6) / lane).rounded(.down))
+        return max(1, min(needed, max(2, fit)))
+    }
+}
+
 /// How many commits only each side of a comparison has (#37).
 struct CompareCounts: Equatable {
     /// On HEAD (or the later commit) and not on what it is compared with: what HEAD is ahead by.
@@ -197,6 +219,25 @@ final class Project: Identifiable {
     var me: LogAuthor?
     /// What `logAuthors` was read for: the Log's scope at a HEAD.
     @ObservationIgnored private var logAuthorsKey: String?
+    /// The Log's commits as a graph (#94), and what they were when it was worked out.
+    @ObservationIgnored private var logGraphCache: (key: Int, graph: LogGraph)?
+
+    /// The lines between the Log's commits (#94), a row for each; nil while the Log lists only what a search, an author
+    /// or a file's history picks, whose commits do not join up. Worked out again only when the commits, or the labels
+    /// on them, change.
+    var logGraph: LogGraph? {
+        guard history == nil, logAuthor == nil, logQuery.trimmingCharacters(in: .whitespaces).isEmpty, !commits.isEmpty else { return nil }
+        var hasher = Hasher()
+        for commit in commits {
+            hasher.combine(commit.hash)
+            hasher.combine(commit.refs)
+        }
+        let key = hasher.finalize()
+        if let cache = logGraphCache, cache.key == key { return cache.graph }
+        let graph = LogGraph(rows: CommitGraph.layout(commits))
+        logGraphCache = (key, graph)
+        return graph
+    }
     /// Commits only on each side of the comparison (#37): the newer side (HEAD, or the later commit) and the side
     /// compared with. nil until counted, and for a stash.
     var compareCounts: CompareCounts?
