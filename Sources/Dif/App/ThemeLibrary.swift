@@ -127,6 +127,10 @@ final class ThemeLibrary {
 
     // MARK: Import and export
 
+    /// Copies a theme file into the themes folder. A theme of the same name there is replaced: importing a theme again
+    /// after editing it is how a change gets in. A file giving one side only, where the theme there gives the other,
+    /// joins it instead (#109): both sides are written out in full, each from its own base. Returns the key it goes by,
+    /// its name, and whether one was replaced; the error says what is wrong with the file.
     func importTheme(from source: URL) throws -> (key: String, name: String, replaced: Bool) {
         let data: Data
         do {

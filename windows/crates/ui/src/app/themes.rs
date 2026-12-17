@@ -10,7 +10,7 @@ use super::{App, PlatformRequest};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::platform::FileKind;
-use crate::theme_file::{self, ThemeFile, ThemeSpec};
+use crate::theme_file::{self, ThemeFile, ThemeSpec, BUILTIN_KEYS};
 
 /// Settings' scheme key for a theme file: this and the file's name without `.json`.
 pub const CUSTOM_PREFIX: &str = "custom:";
@@ -137,7 +137,9 @@ impl App {
     }
 
     /// Copies a theme file into the themes folder, without changing either selection. A file of the same name there is
-    /// replaced: importing a theme again after editing it is how a change gets in.
+    /// replaced: importing a theme again after editing it is how a change gets in. A file giving one side only, where
+    /// the theme there gives the other, joins it instead (#109): both sides are written out in full, each from its own
+    /// base.
     pub fn import_theme(&mut self, source: &Path) {
         match self.copy_theme(source) {
             Ok((_, name, replaced)) => {
@@ -210,6 +212,19 @@ impl App {
         let _ = std::fs::create_dir_all(&dir);
         self.requests.push(PlatformRequest::OpenFolder(dir));
     }
+}
+
+/// The cards a mode's row shows, and which is chosen: the built-in themes, the custom ones that give that mode's
+/// colours (#109), and the one chosen there when it is neither, as a theme of one side chosen for the other before: it
+/// stays in use, so it shows as chosen.
+pub fn scheme_keys<'a>(custom: &'a [CustomTheme], dark: bool, current: &'a str) -> (Vec<&'a str>, usize) {
+    let mut keys = BUILTIN_KEYS.to_vec();
+    keys.extend(custom.iter().filter(|t| if dark { t.has_dark } else { t.has_light }).map(|t| t.key.as_str()));
+    let index = keys.iter().position(|k| *k == current).unwrap_or_else(|| {
+        keys.push(current);
+        keys.len() - 1
+    });
+    (keys, index)
 }
 
 #[cfg(test)]
@@ -312,6 +327,28 @@ mod tests {
         assert_eq!(app.theme(true).window, light);
         app.settings.appearance = Appearance::Dark;
         assert_eq!(app.theme(false).window, dark);
+    }
+
+    /// A theme of one side shows under that mode only, but stays shown, and chosen, where it was chosen before (#109).
+    #[test]
+    fn a_theme_of_one_side_shows_under_its_mode() {
+        let theme = |key: &str, has_light, has_dark| CustomTheme {
+            has_light,
+            has_dark,
+            key: format!("{CUSTOM_PREFIX}{key}"),
+            spec: ThemeFile::read(r##"{"dark":{"ui.accent":"#123456"}}"##).unwrap().resolve(key),
+        };
+        let custom = [theme("night", false, true), theme("both", true, true)];
+        let (keys, index) = scheme_keys(&custom, false, "solarized");
+        assert_eq!(&keys[BUILTIN_KEYS.len()..], ["custom:both"]);
+        assert_eq!(keys[index], "solarized");
+        let (keys, index) = scheme_keys(&custom, true, "default");
+        assert_eq!(&keys[BUILTIN_KEYS.len()..], ["custom:night", "custom:both"]);
+        assert_eq!(index, 0);
+        // Chosen for light before it was known to give dark only: still there, and chosen.
+        let (keys, index) = scheme_keys(&custom, false, "custom:night");
+        assert_eq!(&keys[BUILTIN_KEYS.len()..], ["custom:both", "custom:night"]);
+        assert_eq!(keys[index], "custom:night");
     }
 
     #[test]

@@ -112,6 +112,19 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertEqual(restarted.spec, mixed)
     }
 
+    /// A theme of one side shows under that mode only, but stays shown, and chosen, where it was chosen before (#109).
+    func testAThemeOfOneSideShowsUnderItsMode() throws {
+        let library = ThemeLibrary(key: "default", folder: folder)
+        _ = try library.importTheme(from: try write(##"{"name":"Night","dark":{"ui.accent":"#123456"}}"##, to: "night.json"))
+        _ = try library.importTheme(from: try write(##"{"name":"Both","light":{"ui.accent":"#abcdef"},"dark":{"ui.accent":"#123456"}}"##, to: "both.json"))
+        let custom = library.customThemes
+        let builtIn = BuiltinThemes.keys.count
+        XCTAssertEqual(Array(ThemesPage.keys(custom: custom, dark: false, selection: "solarized").dropFirst(builtIn)), ["custom:Both"])
+        XCTAssertEqual(Array(ThemesPage.keys(custom: custom, dark: true, selection: "default").dropFirst(builtIn)), ["custom:Both", "custom:Night"])
+        // Chosen for light before it was known to give dark only: still there, so still shown as chosen.
+        XCTAssertEqual(Array(ThemesPage.keys(custom: custom, dark: false, selection: "custom:Night").dropFirst(builtIn)), ["custom:Both", "custom:Night"])
+    }
+
     func testSingleModesMergeInEitherOrder() throws {
         for darkFirst in [true, false] {
             let library = ThemeLibrary(key: "default", folder: folder.appendingPathComponent(String(darkFirst)))

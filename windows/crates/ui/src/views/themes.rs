@@ -28,19 +28,8 @@ pub fn page(app: &mut App, vs: &mut ViewState, ui: &mut Ui, body: Rect) -> f32 {
             title.push_str(&l(" — Active", " — 使用中"));
         }
         ui.label(Rect::new(body.x, y, body.w, t.s(18.0)), &title, t.font_w(13.0, Weight::Semibold), if ui.has_focus(id) { t.accent } else { t.text });
-        let mut current = if dark { app.settings.dark_scheme.as_str() } else { app.settings.light_scheme.as_str() };
-        let mut keys = BUILTIN_KEYS.to_vec();
-        for theme in &app.themes.custom {
-            if if dark { theme.has_dark } else { theme.has_light } {
-                keys.push(theme.key.as_str());
-            } else if theme.key == current {
-                current = "default";
-            }
-        }
-        let index = keys.iter().position(|k| *k == current).unwrap_or_else(|| {
-            keys.push(current);
-            keys.len() - 1
-        });
+        let current = if dark { app.settings.dark_scheme.as_str() } else { app.settings.light_scheme.as_str() };
+        let (keys, index) = crate::app::themes::scheme_keys(&app.themes.custom, dark, current);
         let mut pick = None;
         if ui.has_focus(id) {
             if ui.take_key(Key::Left, Modifiers::NONE) {

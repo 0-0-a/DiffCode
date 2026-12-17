@@ -39,7 +39,7 @@ A theme is a JSON file. It may give only some colors; the rest come from its `ba
 
 - `name`: what Settings lists. Without one, the file's name.
 - `base`: `default`, `solarized` or `dracula`, where the colors the file leaves out come from. Without one, DiffCode's own.
-- `light` and `dark`: colors by key (see below). A theme may give only one side; the other is then its base's.
+- `light` and `dark`: colors by key (see below). A theme may give only one side: it is then offered for that mode only (one chosen for the other mode before keeps working there, with its base's colors).
 - Colors are `#RRGGBB`, or `#RRGGBBAA` with an alpha (`#RGB` and `#RGBA` work too). Colors drawn over others, like highlights, selections and hover, usually need some transparency.
 - Comments (`//` and `/* */`) and trailing commas are fine. Keys DiffCode doesn't know are skipped, so a theme written for a newer version still works.
 

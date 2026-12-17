@@ -36,11 +36,17 @@ struct ThemesPage: View {
         }.buttonStyle(.plain)
     }
 
-    private func group(dark: Bool, selection stored: String) -> some View {
+    /// The cards a mode's row shows: the built-in themes, the custom ones that give that mode's colours (#109), and
+    /// the one chosen there when it is neither, as a theme of one side chosen for the other before: it stays in use, so
+    /// it shows as chosen.
+    nonisolated static func keys(custom: [CustomTheme], dark: Bool, selection: String) -> [String] {
+        let offered = custom.filter { dark ? $0.hasDark : $0.hasLight }.map(\.key)
+        return BuiltinThemes.keys + offered + (BuiltinThemes.keys.contains(selection) || offered.contains(selection) ? [] : [selection])
+    }
+
+    private func group(dark: Bool, selection: String) -> some View {
         let scroll = dark ? darkScroll : lightScroll
-        let custom = library.customThemes.filter { dark ? $0.hasDark : $0.hasLight }.map(\.key)
-        let selection = !custom.contains(stored) && library.customThemes.contains { $0.key == stored } ? "default" : stored
-        let keys = BuiltinThemes.keys + custom + (BuiltinThemes.keys.contains(selection) || custom.contains(selection) ? [] : [selection])
+        let keys = Self.keys(custom: library.customThemes, dark: dark, selection: selection)
         return VStack(alignment: .leading, spacing: UI.s(6)) {
             HStack {
                 Text(dark ? L("Dark Mode", "深色模式") : L("Light Mode", "浅色模式"))
