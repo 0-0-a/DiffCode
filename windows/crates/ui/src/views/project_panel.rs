@@ -8,7 +8,7 @@ use super::components::{self, ListView, ViewState};
 use crate::app::change_tree::{self, ChangeRow, RowKind};
 use crate::app::edits::{can_delete, can_rollback};
 use crate::app::project::{CompareCounts, Comparison, ProjectId, ProjectTab};
-use crate::app::settings::AuthorAvatars;
+use crate::app::settings::{AuthorAvatars, LogDetails};
 use crate::app::{ids, App, MenuItem, PlatformRequest};
 use crate::canvas::Inclusion;
 use crate::core::git::{ChangeKind, Commit, FileChange, IndexShare, LogAuthor};
@@ -1621,6 +1621,35 @@ fn message_divider(app: &mut App, ui: &mut Ui, rect: Rect, line_y: f32, shown: f
     }
 }
 
+/// The tabs over a commit's details (D#102): all of them, the message alone or the files alone. The one picked,
+/// kept for every commit.
+fn detail_tabs(app: &mut App, ui: &mut Ui, row: Rect) -> LogDetails {
+    let t = ui.theme;
+    let shows = app.settings.log_details;
+    let h = t.s(20.0);
+    let mut x = row.x + t.s(10.0);
+    for item in LogDetails::ALL {
+        let selected = item == shows;
+        let font = t.font_w(11.0, if selected { Weight::Semibold } else { Weight::Regular });
+        let title = item.title();
+        let w = ui.text_width(&title, font).ceil() + t.s(16.0);
+        let tab = Rect::new(x, row.center().y - h / 2.0, w, h);
+        let r = ui.interact(Id::new("log-details-tab").with(item.title()), tab);
+        if selected {
+            ui.round(tab, t.s(5.0), t.chip);
+        } else if r.hovered {
+            ui.round(tab, t.s(5.0), t.hover);
+        }
+        ui.label_with(tab, &title, font, if selected { t.text } else { t.text3 }, Align::Center, Overflow::Clip);
+        if r.clicked && !selected {
+            app.settings.log_details = item;
+            app.settings.save();
+        }
+        x += w + t.s(2.0);
+    }
+    shows
+}
+
 /// A commit of the Log: its labels and subject, then who, when and its hash. `unpushed`: on no remote yet (#82);
 /// `avatar`: the author's picture, or None for the letter, when Settings shows one.
 /// `graph`: the row's slice of the lines between the commits (#94), how many lanes show, and what the row is drawn on.
@@ -1787,11 +1816,14 @@ fn ref_chip(ui: &mut Ui, x: f32, cy: f32, label: &RefLabel, w: f32) {
 fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, rect: Rect) {
     let t = ui.theme;
     let mut area = rect;
+    let shows = detail_tabs(app, ui, area.take_top(t.s(28.0)));
+    // What the message and the files share: the panel under the tabs.
+    let panel = area;
     let Some(p) = app.project(id) else { return };
     let file_rows = p.commit_files.len();
     // Where the line under the message is, how tall the message shows, and the most it could show.
     let mut message_line = None;
-    if let Some(commit) = p.selected_commit().cloned() {
+    if let Some(commit) = p.selected_commit().cloned().filter(|_| shows != LogDetails::Files) {
         let message = if p.commit_body.is_empty() { commit.subject.clone() } else { p.commit_body.clone() };
         let mut style = crate::paint::TextStyle::new(t.font(12.0));
         let max_w = (area.w - t.s(28.0)).max(10.0);
@@ -1804,7 +1836,12 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
         // half the panel at least, and scrolls there, fading at the foot so that it shows there is more. So many
         // files get the other half, and the taller the panel is dragged, the more of them show. The line under the
         // message moves that share: dragged, it sets the most every message takes.
-        let room = message_room(rect.h, file_rows, app.settings.log_message_height, |v| t.s(v));
+        // Alone, the message takes the whole panel but for the lines under it.
+        let room = if shows == LogDetails::Message {
+            (panel.h - t.s(58.0)).max(t.s(LEAST_MESSAGE))
+        } else {
+            message_room(panel.h, file_rows, app.settings.log_message_height, |v| t.s(v))
+        };
         let scrolls = text_h > room + 0.5;
         let fade = if scrolls { t.s(14.0) } else { 0.0 };
         let view_h = text_h.min(room);
@@ -1919,9 +1956,14 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
             let line = Rect::new(info.x, info.bottom() + t.s(2.0), info.w, t.s(16.0));
             components::branches_line(ui, Id::new("commit-branches").with(id), line, branches.as_deref(), unpushed);
         }
-        ui.hline(area.x, area.y, area.w, t.hairline);
-        message_line = Some((area.y, view_h, text_h.min(most_message(rect.h, file_rows, |v| t.s(v)))));
+        if shows == LogDetails::All {
+            ui.hline(area.x, area.y, area.w, t.hairline);
+        }
+        message_line = Some((area.y, view_h, text_h.min(most_message(panel.h, file_rows, |v| t.s(v)))));
         area.take_top(1.0);
+    }
+    if shows == LogDetails::Message {
+        return;
     }
 
     let Some(p) = app.project(id) else { return };

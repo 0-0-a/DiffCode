@@ -1426,6 +1426,48 @@ struct LabelsAndSubject: Layout {
     }
 }
 
+/// The tabs over a commit's details (D#102): all of them, the message alone or the files alone.
+private struct DetailTabs: View {
+    var selection: Settings.LogDetails
+    var pick: (Settings.LogDetails) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Settings.LogDetails.allCases, id: \.self) { item in
+                DetailTab(title: item.title, isSelected: item == selection) { pick(item) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+private struct DetailTab: View {
+    var title: String
+    var isSelected: Bool
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(size: 11, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.difText : Color.difText3)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(isSelected ? Color.difChip : (hovering ? Color.difHover : Color.clear))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 /// The selected commit's message and changed files.
 private struct CommitDetail: View {
     @Bindable var project: Project
@@ -1439,13 +1481,27 @@ private struct CommitDetail: View {
     @State private var wholeMessage: CGFloat = 0
     @State private var dragStart: CGFloat?
 
+    /// The height of the row of tabs over the details: all of them, the message or the files (D#102).
+    static var tabsHeight: CGFloat { UI.s(28) }
+
+    /// What the message and the files share: the panel under the tabs.
+    private var panel: CGFloat { max(0, height - Self.tabsHeight) }
+
     var body: some View {
         let rows = ChangeTree.rows(changes: project.commitFiles, flat: store.settings.flatList,
                                    collapsed: project.commitCollapsed, filter: "", splitUnversioned: false)
+        let shows = store.settings.logDetails
         VStack(spacing: 0) {
-            if let commit = project.selectedCommit {
+            DetailTabs(selection: shows) { picked in
+                store.settings.logDetails = picked
+                store.settings.save()
+            }
+            .frame(height: Self.tabsHeight)
+            if let commit = project.selectedCommit, shows != .files {
                 let fullText = project.commitBody.isEmpty ? commit.subject : project.commitBody
-                let room = LogPanel.messageRoom(panel: height, fileRows: rows.count, chosen: store.settings.logMessageHeight)
+                // Alone, the message takes the whole panel but for the lines under it.
+                let room = shows == .message ? max(LogPanel.leastMessageRoom, panel - UI.s(58))
+                                             : LogPanel.messageRoom(panel: panel, fileRows: rows.count, chosen: store.settings.logMessageHeight)
                 VStack(alignment: .leading, spacing: 4) {
                     CommitMessageView(fullText: CommitEmoji.display(fullText), room: room,
                                       wholeMessage: $wholeMessage, shownMessage: $shownMessage)
@@ -1489,8 +1545,17 @@ private struct CommitDetail: View {
                 .padding(.vertical, 8)
                 // Laid out before the files, which take what it leaves: else the two would share the panel evenly.
                 .layoutPriority(1)
-                messageLine(fileRows: rows.count)
+                if shows == .all { messageLine(fileRows: rows.count) }
             }
+            if shows == .message {
+                Spacer(minLength: 0)
+            } else {
+                files(rows)
+            }
+        }
+    }
+
+    private func files(_ rows: [ChangeRow]) -> some View {
             KeyboardList(rows: rows,
                          selection: Binding(get: { project.selectedCommitFileID }, set: { id in
                              project.selectedCommitFileID = id
@@ -1524,7 +1589,6 @@ private struct CommitDetail: View {
                          }) { row, _, _ in
                 ChangeRowView(row: row, showDirectory: store.settings.flatList) { toggle(row) }
             }
-        }
     }
 
     /// The line between the message and the files. Dragged, it sets the most a message takes, for every commit: a
@@ -1540,7 +1604,7 @@ private struct CommitDetail: View {
             if dragStart == nil { dragStart = start }
             // A message too short to scroll in two lines cannot be made shorter.
             let least = min(LogPanel.leastMessageRoom, start)
-            let most = max(least, min(wholeMessage, LogPanel.mostMessageRoom(panel: height, fileRows: fileRows)))
+            let most = max(least, min(wholeMessage, LogPanel.mostMessageRoom(panel: panel, fileRows: fileRows)))
             let value = min(most, max(least, start + translation)).rounded()
             // Only a drag that moves the line: one past the end of a short message leaves the setting as it was.
             if abs(value - shownMessage) >= 1 { store.settings.logMessageHeight = Double(value) }

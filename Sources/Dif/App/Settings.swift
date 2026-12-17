@@ -16,6 +16,19 @@ final class Settings {
     static let foldContextRange: ClosedRange<Int> = 0...20
 
     /// What stands for a commit's author in the Log and the Git graph (#82).
+    /// What the Log's details show (D#102): the message over the files, as always, or only one of them.
+    enum LogDetails: String, CaseIterable {
+        case all, message, files
+
+        var title: String {
+            switch self {
+            case .all: return L("All", "全部")
+            case .message: return L("Message", "信息")
+            case .files: return L("Files", "文件")
+            }
+        }
+    }
+
     enum AuthorAvatars: String, CaseIterable {
         /// Their name alone.
         case off
@@ -177,6 +190,8 @@ final class Settings {
     /// The most a commit's message may take of those details, as the user dragged the line under it; nil shares them
     /// out by itself.
     var logMessageHeight: Double?
+    /// What the selected commit's details show (D#102).
+    var logDetails: LogDetails
     /// Repository key → full ref name → explicit favorite choice (including unstarred defaults).
     var branchFavorites: [String: [String: Bool]] = [:]
     /// The Git graph dropdown over the whole window (its Maximize button).
@@ -284,6 +299,7 @@ final class Settings {
         authorAvatars = AuthorAvatars(rawValue: defaults.string(forKey: "authorAvatars") ?? "") ?? .github
         logDetailsHeight = (defaults.object(forKey: "logDetailsHeight") as? Double).map { max(0, $0) }
         logMessageHeight = (defaults.object(forKey: "logMessageHeight") as? Double).map { max(0, $0) }
+        logDetails = LogDetails(rawValue: defaults.string(forKey: "logDetails") ?? "") ?? .all
         gitGraphMaximized = defaults.bool(forKey: "gitGraphMaximized")
         gitGraphBranchesWidth = (defaults.object(forKey: "gitGraphBranchesWidth") as? Double).map { max(0, $0) }
         gitGraphDetails = defaults.object(forKey: "gitGraphDetails") as? Bool ?? true
@@ -350,6 +366,7 @@ final class Settings {
         defaults.set(authorAvatars.rawValue, forKey: "authorAvatars")
         defaults.set(logDetailsHeight, forKey: "logDetailsHeight")
         defaults.set(logMessageHeight, forKey: "logMessageHeight")  // nil removes the key
+        defaults.set(logDetails.rawValue, forKey: "logDetails")
         defaults.set(branchFavorites, forKey: "branchFavorites")
         if let terminalTabs { defaults.set(terminalTabs.map(\.plist), forKey: "terminalTabs") }
         defaults.set(gitGraphMaximized, forKey: "gitGraphMaximized")

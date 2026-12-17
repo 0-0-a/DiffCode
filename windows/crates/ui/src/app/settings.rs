@@ -47,6 +47,38 @@ impl Appearance {
     }
 }
 
+/// What the Log's details show (D#102): the message over the files, as always, or only one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogDetails {
+    All,
+    Message,
+    Files,
+}
+
+impl LogDetails {
+    pub const ALL: [LogDetails; 3] = [LogDetails::All, LogDetails::Message, LogDetails::Files];
+
+    pub fn title(self) -> String {
+        match self {
+            LogDetails::All => l("All", "全部"),
+            LogDetails::Message => l("Message", "信息"),
+            LogDetails::Files => l("Files", "文件"),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            LogDetails::All => "all",
+            LogDetails::Message => "message",
+            LogDetails::Files => "files",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<LogDetails> {
+        LogDetails::ALL.into_iter().find(|d| d.key() == key)
+    }
+}
+
 /// What stands for a commit's author in the Log and the Git graph (#82).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorAvatars {
@@ -205,6 +237,8 @@ pub struct Settings {
     /// The most a commit's message may take of those details, as the user dragged the line under it (unscaled); None
     /// shares them out by itself.
     pub log_message_height: Option<f32>,
+    /// What the selected commit's details show (D#102).
+    pub log_details: LogDetails,
     /// Repository path → full ref name → explicit choice, including unstarred defaults.
     pub branch_favorites: HashMap<String, HashMap<String, bool>>,
     /// The Git graph dropdown over the whole window (its Maximize button).
@@ -359,6 +393,7 @@ impl Default for Settings {
             projects_height: None,
             log_details_height: None,
             log_message_height: None,
+            log_details: LogDetails::All,
             branch_favorites: HashMap::new(),
             git_graph_maximized: false,
             git_graph_branches_width: None,
@@ -518,6 +553,7 @@ impl Settings {
         s.projects_height = f("projectsHeight").map(|v| v.max(0.0));
         s.log_details_height = f("logDetailsHeight").map(|v| v.max(0.0));
         s.log_message_height = f("logMessageHeight").map(|v| v.max(0.0));
+        s.log_details = map.get("logDetails").and_then(|v| LogDetails::from_key(v)).unwrap_or(LogDetails::All);
         s.git_graph_maximized = b("gitGraphMaximized").unwrap_or(false);
         s.git_graph_branches_width = f("gitGraphBranchesWidth").map(|v| v.max(0.0));
         s.git_graph_details = b("gitGraphDetails").unwrap_or(true);
@@ -620,6 +656,7 @@ impl Settings {
         if let Some(v) = self.log_message_height {
             put("logMessageHeight", v.to_string());
         }
+        put("logDetails", self.log_details.key().into());
         for (repo, refs) in &self.branch_favorites {
             for (reference, choice) in refs {
                 put(&format!("branchFavorite.{}.{}", encode_favorite_key(repo), encode_favorite_key(reference)), choice.to_string());
@@ -808,6 +845,8 @@ mod tests {
         s.check_updates = false;
         s.log_details_height = Some(480.0);
         s.log_message_height = Some(96.0);
+        assert_eq!(s.log_details, LogDetails::All);
+        s.log_details = LogDetails::Files;
         s.git_graph_maximized = true;
         s.git_graph_branches_width = Some(312.0);
         s.git_graph_details = false;
@@ -827,6 +866,12 @@ mod tests {
         s.save();
         let t = Settings::load(&file);
         assert_eq!(t, s);
+        // A depth Settings does not offer is the usual one.
+        std::fs::write(&file, "scanDepth=40\n").unwrap();
+        assert_eq!(Settings::load(&file).scan_depth, 3);
+        // As are details the Log does not offer (D#102).
+        std::fs::write(&file, "logDetails=someday\n").unwrap();
+        assert_eq!(Settings::load(&file).log_details, LogDetails::All);
     }
 
     /// GitHub is asked for authors' pictures only when the setting says so and the repository is there (#82).
