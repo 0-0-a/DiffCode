@@ -13,11 +13,11 @@ pub enum Launch {
 }
 
 /// What a launch with these arguments, in that working directory, opens (see `requested_folder`). Looks for the
-/// folder's repositories before there is a window: the one it is in, or those in it; the ones inside those come
-/// once the window is up, as looking for them takes git a while.
-pub fn decide(args: &[String], cwd: Option<&Path>, home: Option<&Path>, inside: &[PathBuf]) -> Launch {
+/// folder's repositories before there is a window: the one it is in, or those in it, `depth` levels down; the ones
+/// inside those come once the window is up, as looking for them takes git a while.
+pub fn decide(args: &[String], cwd: Option<&Path>, home: Option<&Path>, inside: &[PathBuf], depth: usize) -> Launch {
     let Some(folder) = requested_folder(args, cwd, home, inside) else { return Launch::Main(None) };
-    match SingleRepository::find(folder.clone()) {
+    match SingleRepository::find(folder.clone(), depth) {
         Some(single) => Launch::Single(single),
         None => Launch::Main(Some(folder)),
     }
@@ -36,11 +36,11 @@ pub struct SingleRepository {
 }
 
 impl SingleRepository {
-    /// The folder's repositories: the one it is in, or those in it; `None` when there are none.
-    pub fn find(folder: PathBuf) -> Option<SingleRepository> {
+    /// The folder's repositories: the one it is in, or those in it, `depth` levels down; `None` when there are none.
+    pub fn find(folder: PathBuf, depth: usize) -> Option<SingleRepository> {
         let (roots, in_repository) = match git::repository_root(&folder) {
             Some(root) => (vec![root], true),
-            None => (git::nested_repositories(&folder, 3), false),
+            None => (git::nested_repositories(&folder, depth), false),
         };
         (!roots.is_empty()).then_some(SingleRepository { folder, roots, in_repository })
     }
@@ -232,7 +232,7 @@ mod tests {
             assert!(status.success());
         }
         std::fs::create_dir_all(&empty).unwrap();
-        let open = |cwd: &Path| decide(&[], Some(cwd), Some(&home), &[]);
+        let open = |cwd: &Path| decide(&[], Some(cwd), Some(&home), &[], 3);
         let Launch::Single(single) = open(&app.join("src")) else { panic!("not a window of its own") };
         assert_eq!(single.roots.len(), 1);
         assert!(same(&single.roots[0], &app), "{:?}", single.roots);

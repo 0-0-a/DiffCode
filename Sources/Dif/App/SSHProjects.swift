@@ -36,7 +36,7 @@ extension AppStore {
                     // git says 128 for "not a repository".
                     if reply.status == 128, !location.fromHome {
                         let folder = URL.ssh(location.target, path: location.path)
-                        let inside = await SSH.nestedRepositories(in: folder)
+                        let inside = await SSH.nestedRepositories(in: folder, maxDepth: self.settings.scanDepth)
                         if !inside.isEmpty { return self.addSSHWorkspace(folder, repositories: inside, label: location.label) }
                     }
                     if reply.status == 3 {

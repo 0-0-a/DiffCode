@@ -1028,6 +1028,25 @@ struct SettingsView: View {
                 .labelsHidden()
                 .frame(width: UI.s(240), alignment: .trailing)
             }
+            // How far down an added folder that is not a repository is searched for repositories (D#101).
+            VStack(alignment: .trailing, spacing: 6) {
+                row(L("Search added folders", "添加文件夹时往下找")) {
+                    Picker("", selection: Binding(get: { settings.scanDepth }, set: { settings.scanDepth = $0; settings.save() })) {
+                        ForEach(Array(Settings.scanDepths), id: \.self) { levels in
+                            Text(levels == 1 ? L("1 level", "1 级") : L("\(levels) levels", "\(levels) 级")).tag(levels)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .frame(width: UI.s(240), alignment: .trailing)
+                }
+                Text(L("How deep a folder that is not a repository is searched for repositories",
+                       "添加的文件夹本身不是 Git 仓库时，往里面找几级文件夹里的仓库"))
+                    .font(.ui(size: 11.5))
+                    .foregroundStyle(Color.difText3)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             // Any command's keys, changed in the keymap (#74).
             row(L("Keymap", "快捷键")) {
                 HStack(spacing: 10) {

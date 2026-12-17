@@ -1172,6 +1172,30 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
                     app.set_project_tabs(i == 1);
                 }
 
+                // How deep a folder added is searched for repositories (D#101).
+                let r = row(ui, &mut y, &l("Search added folders", "添加文件夹时往下找"));
+                let title = scan_depth_title(app.settings.scan_depth);
+                if let Some(at) = dropdown_button(ui, Id::new("set-scan-depth"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &title) {
+                    let current = app.settings.scan_depth;
+                    let items = crate::app::settings::SCAN_DEPTHS
+                        .map(|d| {
+                            MenuItem::new(scan_depth_title(d), move |app| {
+                                app.settings.scan_depth = d;
+                                app.settings.save();
+                            })
+                            .checked(d == current)
+                        })
+                        .collect();
+                    app.open_choice_menu(at, items);
+                }
+                let line = Rect::new(body.x, y - t.s(12.0), body.w, t.s(24.0));
+                let note = l(
+                    "How deep a folder that is not a repository is searched for repositories",
+                    "添加的文件夹本身不是 Git 仓库时，往里面找几级文件夹里的仓库",
+                );
+                ui.label_with(line, &note, t.font(11.5), t.text3, Align::Right, Overflow::Ellipsis);
+                y += t.s(28.0);
+
                 // Any command's keys, changed in the keymap (#74).
                 let r = row(ui, &mut y, &l("Keymap", "快捷键"));
                 let changed = app.settings.shortcuts.len();
@@ -1484,8 +1508,9 @@ pub fn author_avatars_note(choice: AuthorAvatars) -> String {
 fn settings_height(app: &App, ui: &Ui, section: SettingsSection, restart: bool, updates: bool) -> f32 {
     let t = ui.theme;
     let (rows, notes, extra) = match section {
-        // Restart Now under the language, and the version with Check Now under the updates.
-        SettingsSection::General => (5 + usize::from(updates), 0, if restart { 32.0 } else { 0.0 } + if updates { 32.0 } else { 0.0 }),
+        // Restart Now under the language, the note under how deep added folders are searched (D#101), and the
+        // version with Check Now under the updates.
+        SettingsSection::General => (6 + usize::from(updates), 1, if restart { 32.0 } else { 0.0 } + if updates { 32.0 } else { 0.0 }),
         SettingsSection::Themes => return t.s(super::themes::HEIGHT + 40.0),
         SettingsSection::Fonts => (if app.has_terminal() { 5 } else { 3 }, 0, 0.0),
         // The web pictures' line.
@@ -1521,6 +1546,10 @@ fn font_button(ui: &mut Ui, id: Id, rect: Rect, choices: Option<&FontChoices>, p
 }
 
 /// "Not set", the editors installed and the one in use, ticked, and a command of the user's own.
+fn scan_depth_title(levels: u32) -> String {
+    if levels == 1 { l("1 level", "1 级") } else { lf!("{levels} levels", "{levels} 级") }
+}
+
 fn auto_fetch_title(minutes: u32) -> String {
     match minutes {
         0 => l("Off", "关闭"),

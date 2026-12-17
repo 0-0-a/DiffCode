@@ -396,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let key = folder.standardizedFileURL.path
         guard opening.insert(key).inserted else { return }
         Task { @MainActor in
-            let found = await SingleRepository.find(folder)
+            let found = await SingleRepository.find(folder, depth: Settings.shared.scanDepth)
             self.opening.remove(key)
             guard let single = found else {
                 let store = reporting ?? self.mainStore

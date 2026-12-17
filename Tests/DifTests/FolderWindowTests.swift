@@ -37,26 +37,26 @@ final class FolderWindowTests: XCTestCase {
     /// repositories opens them, known by itself; one with none opens no window.
     func testAFolderStandsForItsRepositories() async throws {
         let app = base.appendingPathComponent("work/app")
-        let foundInSource = await SingleRepository.find(app.appendingPathComponent("src"))
+        let foundInSource = await SingleRepository.find(app.appendingPathComponent("src"), depth: 2)
         let inSource = try XCTUnwrap(foundInSource)
         XCTAssertTrue(inSource.inRepository)
         // Git names the temporary folder by its real path (/private/var for /var).
         XCTAssertEqual(inSource.roots.map(real), [real(app)])
         XCTAssertEqual(real(URL(fileURLWithPath: inSource.identity)), real(app))
         XCTAssertEqual(inSource.title, "app")
-        let foundAtRoot = await SingleRepository.find(app)
+        let foundAtRoot = await SingleRepository.find(app, depth: 2)
         let atRoot = try XCTUnwrap(foundAtRoot)
         XCTAssertEqual(atRoot.identity, inSource.identity)
 
         let work = base.appendingPathComponent("work")
-        let foundBoth = await SingleRepository.find(work)
+        let foundBoth = await SingleRepository.find(work, depth: 2)
         let both = try XCTUnwrap(foundBoth)
         XCTAssertFalse(both.inRepository)
         XCTAssertEqual(both.roots.map(\.lastPathComponent), ["app", "site"])
         XCTAssertEqual(both.identity, work.path)
         XCTAssertEqual(both.title, "work")
 
-        let none = await SingleRepository.find(base.appendingPathComponent("empty"))
+        let none = await SingleRepository.find(base.appendingPathComponent("empty"), depth: 2)
         XCTAssertNil(none)
     }
 

@@ -591,11 +591,12 @@ impl App {
         }
         // The repositories inside a window's own: looking for them takes git a while, so they come a moment later.
         if self.single.is_some() {
+            let depth = self.settings.scan_depth as usize;
             for (id, url) in self.projects.iter().map(|p| (p.id, p.url.clone())).collect::<Vec<_>>() {
                 self.jobs.spawn(
                     {
                         let url = url.clone();
-                        move || git::repositories_for(&url, 3)
+                        move || git::repositories_for(&url, depth)
                     },
                     move |app: &mut App, found: Vec<PathBuf>| {
                         app.list_inside(id, &url, found);
@@ -852,10 +853,11 @@ impl App {
 
     /// The folder's repositories in a window of their own; with none there, this window says so.
     pub fn open_window(&mut self, folder: PathBuf) {
+        let depth = self.settings.scan_depth as usize;
         self.jobs.spawn(
             {
                 let folder = folder.clone();
-                move || match launch::SingleRepository::find(folder.clone()) {
+                move || match launch::SingleRepository::find(folder.clone(), depth) {
                     Some(_) => (true, None),
                     None => (false, git::refusal(&folder, &[])),
                 }
@@ -873,6 +875,7 @@ impl App {
     }
 
     pub fn add_projects(&mut self, paths: Vec<PathBuf>) {
+        let depth = self.settings.scan_depth as usize;
         self.jobs.spawn(
             move || {
                 let mut roots = Vec::new();
@@ -888,7 +891,7 @@ impl App {
                         continue;
                     };
                     // The repository chosen, or those in a plain folder, and the repositories inside them.
-                    let found = git::repositories_for(&directory, 3);
+                    let found = git::repositories_for(&directory, depth);
                     if found.is_empty() {
                         rejected += 1;
                         if refusal.is_none() {
@@ -976,10 +979,11 @@ impl App {
         p.look_for_icon(thumbnailer, true);
         let url = p.url.clone();
         self.sync_worktrees(id, true);
+        let depth = self.settings.scan_depth as usize;
         self.jobs.spawn(
             {
                 let url = url.clone();
-                move || git::repositories_for(&url, 3)
+                move || git::repositories_for(&url, depth)
             },
             move |app: &mut App, found: Vec<PathBuf>| {
                 let added = app.list_inside(id, &url, found);
@@ -1349,8 +1353,9 @@ impl App {
         for p in self.projects.iter_mut().filter(|p| project_tree::key(&p.url).starts_with(&inside)) {
             p.refresh();
         }
+        let depth = self.settings.scan_depth as usize;
         self.jobs.spawn(
-            move || git::repositories_for(&folder, 3),
+            move || git::repositories_for(&folder, depth),
             move |app: &mut App, found: Vec<PathBuf>| {
                 let mut added = 0;
                 for root in found {

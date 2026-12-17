@@ -212,6 +212,11 @@ final class Settings {
     /// How often, in minutes, the remotes of every project are fetched while a window shows (#51); 0 never.
     var autoFetchMinutes: Int
     static let autoFetchChoices = [0, 5, 10, 30, 60]
+    /// How many levels down a chosen folder that is not a repository is searched for repositories (D#101). Two
+    /// unless changed, as this Mac always searched (Windows and Linux searched three, and still do).
+    var scanDepth: Int
+    nonisolated static let scanDepths = 1...8
+    nonisolated static let defaultScanDepth = 2
     /// The user's own shortcuts (#74): a command and its keys as the keymap writes them ("⌥⌘J"), empty for none. Those
     /// not here are the defaults.
     var shortcuts: [String: String] = [:]
@@ -272,6 +277,8 @@ final class Settings {
         prominentScrollbars = defaults.bool(forKey: "prominentScrollbars")
         let autoFetch = defaults.object(forKey: "autoFetchMinutes") as? Int ?? 10
         autoFetchMinutes = Self.autoFetchChoices.contains(autoFetch) ? autoFetch : 10
+        let depth = defaults.object(forKey: "scanDepth") as? Int ?? Self.defaultScanDepth
+        scanDepth = Self.scanDepths.contains(depth) ? depth : Self.defaultScanDepth
         projectsHeight = (defaults.object(forKey: "projectsHeight") as? Double).map { max(0, $0) }
         projectTabs = defaults.bool(forKey: "projectTabs")
         authorAvatars = AuthorAvatars(rawValue: defaults.string(forKey: "authorAvatars") ?? "") ?? .github
@@ -337,6 +344,7 @@ final class Settings {
         defaults.set(confirmCommitPush, forKey: "confirmCommitPush")
         defaults.set(prominentScrollbars, forKey: "prominentScrollbars")
         defaults.set(autoFetchMinutes, forKey: "autoFetchMinutes")
+        defaults.set(scanDepth, forKey: "scanDepth")
         defaults.set(projectsHeight, forKey: "projectsHeight")  // nil removes the key
         defaults.set(projectTabs, forKey: "projectTabs")
         defaults.set(authorAvatars.rawValue, forKey: "authorAvatars")

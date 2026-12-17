@@ -434,15 +434,15 @@ enum Git {
     /// The most repositories one chosen folder adds.
     static let discoveryLimit = 60
 
-    /// The repositories a folder the user chose stands for: the one it is in, or those directly inside a plain
-    /// folder, each followed by the independent repositories inside it (a workspace that is a repository itself,
-    /// with others in it).
-    static func repositories(for directory: URL) async -> [URL] {
+    /// The repositories a folder the user chose stands for: the one it is in, or those inside a plain folder
+    /// (`depth` levels down, D#101), each followed by the independent repositories inside it (a workspace that is a
+    /// repository itself, with others in it).
+    static func repositories(for directory: URL, depth: Int = Settings.defaultScanDepth) async -> [URL] {
         // On another computer (#13): the repository named, or the repositories in a plain folder, found by one command
         // there; nothing is looked for inside a repository, which would cost a round trip per folder.
         if directory.isSSH {
             if let root = await repositoryRoot(for: directory) { return [root] }
-            return await SSH.nestedRepositories(in: directory)
+            return await SSH.nestedRepositories(in: directory, maxDepth: depth)
         }
         var found: [URL] = []
         var seen = Set<String>()
@@ -454,7 +454,7 @@ enum Git {
         if let root = await repositoryRoot(for: directory) {
             await add(root)
         } else {
-            for repository in nestedRepositories(in: directory) { await add(repository) }
+            for repository in nestedRepositories(in: directory, maxDepth: depth) { await add(repository) }
         }
         return found
     }

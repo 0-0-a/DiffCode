@@ -37,6 +37,7 @@ impl App {
         // Asked before going in, so a missing folder is told apart from one we may not enter, in our words rather than the
         // shell's.
         let folder = typed.shell_word();
+        let depth = self.settings.scan_depth as usize;
         let script = format!("[ -d {folder} ] || exit 3; cd -- {folder} 2>/dev/null || exit 4; git rev-parse --show-toplevel");
         let target = typed.target.clone();
         let folder_there = Self::folder_there(&typed);
@@ -46,7 +47,7 @@ impl App {
                 // A plain folder holding several repositories, as a workspace usually is: those inside it, looked for
                 // there too. git says 128 for "not a repository".
                 let inside = match (&reply, &folder_there) {
-                    (Ok(found), Some(at)) if found.status == 128 => ssh::nested_repositories(at, 3),
+                    (Ok(found), Some(at)) if found.status == 128 => ssh::nested_repositories(at, depth),
                     _ => Vec::new(),
                 };
                 (reply, inside)

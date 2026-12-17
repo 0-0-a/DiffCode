@@ -197,7 +197,7 @@ final class AppStore {
         syncViewer()
         for project in projects {
             Task { @MainActor in
-                let found = await Git.repositories(for: project.url)
+                let found = await Git.repositories(for: project.url, depth: self.settings.scanDepth)
                 self.listInside(project, found)
             }
         }
@@ -426,7 +426,7 @@ final class AppStore {
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
                 let directory = isDirectory.boolValue ? url : url.deletingLastPathComponent()
                 // The repository chosen, or those in a plain folder, and the repositories inside them.
-                let roots = await Git.repositories(for: directory)
+                let roots = await Git.repositories(for: directory, depth: self.settings.scanDepth)
                 // A plain folder stays in the list as the group of its repositories (#32), in the main window: a
                 // window of one folder is that group already.
                 if !roots.isEmpty, isDirectory.boolValue, self.single == nil, await Git.repositoryRoot(for: directory) == nil {
@@ -502,7 +502,7 @@ final class AppStore {
         project.lookForIcon(again: true)
         if project.gitDirectory != nil { syncWorktrees(of: project, force: true) }
         Task { @MainActor in
-            let found = await Git.repositories(for: project.url)
+            let found = await Git.repositories(for: project.url, depth: self.settings.scanDepth)
             let added = self.listInside(project, found)
             guard added > 0 else { return }
             self.persistProjects()
@@ -655,7 +655,7 @@ final class AppStore {
         for project in projects where project.key.hasPrefix(folder + "/") { project.refresh() }
         Task { @MainActor in
             // A folder on another computer (#13) is kept by its address.
-            let found = await Git.repositories(for: URL(projectKey: folder))
+            let found = await Git.repositories(for: URL(projectKey: folder), depth: self.settings.scanDepth)
             var added = 0
             for root in found {
                 let path = root.projectKey

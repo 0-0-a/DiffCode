@@ -17,12 +17,12 @@ struct SingleRepository: Equatable {
     /// The window's title, for the Window menu and Mission Control: the repository's name, or the folder's.
     var title: String { URL(fileURLWithPath: identity).lastPathComponent }
 
-    /// The folder's repositories: the one it is in, or those in it; nil when there are none.
-    static func find(_ folder: URL) async -> SingleRepository? {
+    /// The folder's repositories: the one it is in, or those in it, `depth` levels down; nil when there are none.
+    static func find(_ folder: URL, depth: Int) async -> SingleRepository? {
         if let root = await Git.repositoryRoot(for: folder) {
             return SingleRepository(folder: folder, roots: [root], inRepository: true)
         }
-        let roots = Git.nestedRepositories(in: folder)
+        let roots = Git.nestedRepositories(in: folder, maxDepth: depth)
         return roots.isEmpty ? nil : SingleRepository(folder: folder, roots: roots, inRepository: false)
     }
 }

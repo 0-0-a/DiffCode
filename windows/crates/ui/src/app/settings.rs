@@ -127,6 +127,10 @@ impl Language {
 /// The intervals, in minutes, Settings offers for the automatic fetch (#51); 0 off.
 pub const AUTO_FETCH_CHOICES: [u32; 5] = [0, 5, 10, 30, 60];
 
+/// The levels Settings offers for searching a chosen folder for repositories (D#101), and the usual one.
+pub const SCAN_DEPTHS: std::ops::RangeInclusive<u32> = 1..=8;
+pub const DEFAULT_SCAN_DEPTH: u32 = 3;
+
 /// The groups Settings is in, listed down its left side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -262,6 +266,8 @@ pub struct Settings {
     pub ai_command: Option<String>,
     /// How often, in minutes, the remotes of every project are fetched (#51); 0 never.
     pub auto_fetch_minutes: u32,
+    /// How many levels down a chosen folder that is not a repository is searched for repositories (D#101).
+    pub scan_depth: u32,
     /// Scroll bars drawn wide and strong, as VS Code draws them, so they are easy to find and to grab.
     pub prominent_scrollbars: bool,
     /// Turning the wheel on past the end of a diff moves to the next or previous file (PR #50); off, it just stops.
@@ -383,6 +389,7 @@ impl Default for Settings {
             editor: None,
             ai_command: None,
             auto_fetch_minutes: 10,
+            scan_depth: DEFAULT_SCAN_DEPTH,
             prominent_scrollbars: false,
             scroll_into_next_file: false,
             last_ssh_location: None,
@@ -540,6 +547,11 @@ impl Settings {
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|m| AUTO_FETCH_CHOICES.contains(m))
             .unwrap_or(10);
+        s.scan_depth = map
+            .get("scanDepth")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|d| SCAN_DEPTHS.contains(d))
+            .unwrap_or(DEFAULT_SCAN_DEPTH);
         s.last_ssh_location = name("lastSSHLocation");
         s.selected_project = map.get("selectedProject").map(PathBuf::from);
         if let Some(v) = map.get("window") {
@@ -655,6 +667,7 @@ impl Settings {
             put("aiCommand", c.clone());
         }
         put("autoFetchMinutes", self.auto_fetch_minutes.to_string());
+        put("scanDepth", self.scan_depth.to_string());
         if let Some(t) = &self.last_ssh_location {
             put("lastSSHLocation", t.clone());
         }

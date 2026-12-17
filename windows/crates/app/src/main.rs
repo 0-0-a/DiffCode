@@ -821,7 +821,7 @@ fn render_app(args: &[String], out: &str, dark: bool) {
     settings.terminal_font = flag("--terminal-font");
     let mut app = App::new(settings);
     // A window of one folder's repositories (`--single <folder>`), as a launch in that folder opens.
-    if let Some(single) = flag("--single").and_then(|f| diffcode_ui::app::launch::SingleRepository::find(PathBuf::from(f))) {
+    if let Some(single) = flag("--single").and_then(|f| diffcode_ui::app::launch::SingleRepository::find(PathBuf::from(f), app.settings.scan_depth as usize)) {
         app.open_single(single);
     }
     let backend = mac::MacBackend::new();
@@ -1089,7 +1089,11 @@ fn main() {
         .flatten()
         .chain(win::desktop_folders())
         .collect();
-    let launch = launch::decide(&args[1..], cwd.as_deref(), env_path("USERPROFILE").as_deref(), &inside);
+    let dir = env_path("APPDATA").unwrap_or_else(|| std::path::PathBuf::from(".")).join("DiffCode");
+    // How deep a folder is searched for repositories (D#101). The settings proper are read once this copy has the
+    // window: one restarting it may still be saving them.
+    let depth = Settings::load(&dir.join("settings.ini")).scan_depth as usize;
+    let launch = launch::decide(&args[1..], cwd.as_deref(), env_path("USERPROFILE").as_deref(), &inside, depth);
     let (mut single, mut handed) = (None, None);
     let instance = match launch {
         Launch::Single(repository) => {
@@ -1103,7 +1107,6 @@ fn main() {
             instance
         }
     };
-    let dir = env_path("APPDATA").unwrap_or_else(|| std::path::PathBuf::from(".")).join("DiffCode");
     let _ = std::fs::create_dir_all(&dir);
     let settings = Settings::load(&dir.join("settings.ini"));
     // The language is fixed for the run, before any text is made.
@@ -1152,7 +1155,11 @@ fn main() {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     // Where a plain launch starts: DiffCode's own folder.
     let inside: Vec<std::path::PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).into_iter().collect();
-    let (single, handed, instance) = match launch::decide(&args[1..], cwd.as_deref(), home.as_deref(), &inside) {
+    let dir = linux::config_dir();
+    // How deep a folder is searched for repositories (D#101). The settings proper are read once this copy has the
+    // window: one restarting it may still be saving them.
+    let depth = Settings::load(&dir.join("settings.ini")).scan_depth as usize;
+    let (single, handed, instance) = match launch::decide(&args[1..], cwd.as_deref(), home.as_deref(), &inside, depth) {
         Launch::Single(repository) => {
             let name = format!("folder-{:016x}", repository.key());
             let Some(instance) = Instance::take(&name, relaunch, &Message::new(None)) else { return };
@@ -1163,7 +1170,6 @@ fn main() {
             (None, folder, instance)
         }
     };
-    let dir = linux::config_dir();
     let _ = std::fs::create_dir_all(&dir);
     let settings = Settings::load(&dir.join("settings.ini"));
     let system_chinese = linux::system_chinese();

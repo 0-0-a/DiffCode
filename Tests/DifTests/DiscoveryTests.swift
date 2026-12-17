@@ -70,6 +70,36 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(names(found), expected)
     }
 
+    /// D#101: how far down a plain folder is searched is a setting, two levels unless changed.
+    func testAPlainFolderIsSearchedAsDeepAsSet() async throws {
+        for path in ["projects/a/one", "projects/b/c/two", "projects/d/e/f/g/three"] {
+            let url = base.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try git(url, "init", "-q", "-b", "main")
+        }
+        let projects = base.appendingPathComponent("projects")
+        let atDefault = await Git.repositories(for: projects)
+        XCTAssertEqual(names(atDefault), ["projects/a/one"])
+        let deeper = await Git.repositories(for: projects, depth: 3)
+        XCTAssertEqual(names(deeper), ["projects/a/one", "projects/b/c/two"])
+        let shallow = await Git.repositories(for: projects, depth: 1)
+        XCTAssertEqual(names(shallow), [])
+        let deep = await Git.repositories(for: projects, depth: 5)
+        XCTAssertEqual(names(deep), ["projects/a/one", "projects/b/c/two", "projects/d/e/f/g/three"])
+    }
+
+    /// A setting out of range, from an older or a hand-edited preference, is the default.
+    @MainActor func testTheSearchDepthSettingStaysInRange() {
+        let suite = "dif-scan-depth-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(Settings(defaults: defaults).scanDepth, 2)
+        defaults.set(6, forKey: "scanDepth")
+        XCTAssertEqual(Settings(defaults: defaults).scanDepth, 6)
+        defaults.set(40, forKey: "scanDepth")
+        XCTAssertEqual(Settings(defaults: defaults).scanDepth, 2)
+    }
+
     func testARepositoryWithNothingInsideIsAddedAlone() async {
         let found = await Git.repositories(for: base.appendingPathComponent("workspace/web"))
         XCTAssertEqual(names(found), ["workspace/web"])
