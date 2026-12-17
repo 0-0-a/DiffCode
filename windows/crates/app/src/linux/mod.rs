@@ -138,7 +138,7 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
         window.set_default_size(1280, 820);
     }
 
-    connect_input(&area, &window, &im_context, &queue, &ime_enabled, &shell);
+    connect_input(&area, &window, &im_context, &queue, &ime_enabled, &held, &shell);
     connect_draw(&area, &shell);
     setup_drop(&area, &queue);
     setup_ime(&im_context, &queue, &area);
@@ -242,6 +242,7 @@ fn connect_input(
     im_context: &gtk::IMMulticontext,
     queue: &EventQueue,
     ime_enabled: &Rc<Cell<bool>>,
+    held: &Rc<Cell<Modifiers>>,
     shell: &Rc<RefCell<Shell>>,
 ) {
     {
