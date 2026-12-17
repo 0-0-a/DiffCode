@@ -76,15 +76,16 @@ impl Themes {
 }
 
 /// A theme file, its colours filled in; named after the file when it has no name of its own.
-fn read(path: &Path) -> Result<ThemeSpec, String> {
+fn read(path: &Path) -> Result<ThemeFile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(ThemeFile::read(&text)?.resolve(&stem))
+    ThemeFile::read(&text)
 }
 
 /// A theme file in the themes folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomTheme {
+    pub has_light: bool,
+    pub has_dark: bool,
     /// What Settings keeps: `custom:` and the file's name.
     pub key: String,
     pub spec: ThemeSpec,
@@ -99,8 +100,13 @@ pub fn custom_themes(dir: &Path) -> Vec<CustomTheme> {
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")))
         .filter_map(|p| {
             let stem = p.file_stem()?.to_string_lossy().into_owned();
-            let spec = read(&p).ok()?;
-            Some(CustomTheme { key: format!("{CUSTOM_PREFIX}{stem}"), spec })
+            let file = read(&p).ok()?;
+            Some(CustomTheme {
+                key: format!("{CUSTOM_PREFIX}{stem}"),
+                has_light: !file.light.is_empty(),
+                has_dark: !file.dark.is_empty(),
+                spec: file.resolve(&stem),
+            })
         })
         .collect();
     themes.sort_by_key(|t| (t.spec.name.to_lowercase(), t.key.clone()));
@@ -159,7 +165,20 @@ impl App {
         let same = std::fs::canonicalize(source).ok().is_some_and(|s| std::fs::canonicalize(&target).ok() == Some(s));
         let replaced = target.exists() && !same;
         if !same {
-            std::fs::write(&target, text.as_bytes()).map_err(|e| e.to_string())?;
+            let mut output = text;
+            if replaced && (file.light.is_empty() || file.dark.is_empty()) {
+                let previous = read(&target)?;
+                if previous.name.as_deref().unwrap_or(&stem) == name
+                    && ((file.light.is_empty() && !previous.light.is_empty()) || (file.dark.is_empty() && !previous.dark.is_empty()))
+                {
+                    let mut merged = file.resolve(&name);
+                    let existing = previous.resolve(&name);
+                    if file.light.is_empty() { merged.light = existing.light; }
+                    if file.dark.is_empty() { merged.dark = existing.dark; }
+                    output = theme_file::write(&merged);
+                }
+            }
+            std::fs::write(&target, output.as_bytes()).map_err(|e| e.to_string())?;
         }
         Ok((format!("{CUSTOM_PREFIX}{stem}"), name, replaced))
     }
@@ -293,6 +312,28 @@ mod tests {
         assert_eq!(app.theme(true).window, light);
         app.settings.appearance = Appearance::Dark;
         assert_eq!(app.theme(false).window, dark);
+    }
+
+    #[test]
+    fn single_modes_merge_in_either_order() {
+        for dark_first in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = app_in(dir.path());
+            let day = dir.path().join("day.json");
+            let night = dir.path().join("night.json");
+            std::fs::write(&day, r##"{"name":"Mix","base":"solarized","light":{"ui.accent":"#abcdef"}}"##).unwrap();
+            std::fs::write(&night, r##"{"name":"Mix","base":"dracula","dark":{"ui.accent":"#123456"}}"##).unwrap();
+            app.import_theme(if dark_first { &night } else { &day });
+            assert_eq!(app.themes.custom[0].has_dark, dark_first);
+            assert_eq!(app.themes.custom[0].has_light, !dark_first);
+            app.import_theme(if dark_first { &day } else { &night });
+            app.import_theme(&night);
+            assert_eq!(app.themes.custom.len(), 1);
+            let mix = &app.themes.custom[0];
+            assert!(mix.has_dark && mix.has_light);
+            assert_eq!(mix.spec.light, read(&day).unwrap().resolve("Mix").light);
+            assert_eq!(mix.spec.dark, read(&night).unwrap().resolve("Mix").dark);
+        }
     }
 
     #[test]

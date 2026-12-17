@@ -36,9 +36,10 @@ struct ThemesPage: View {
         }.buttonStyle(.plain)
     }
 
-    private func group(dark: Bool, selection: String) -> some View {
+    private func group(dark: Bool, selection stored: String) -> some View {
         let scroll = dark ? darkScroll : lightScroll
-        let custom = library.customThemes.map(\.key)
+        let custom = library.customThemes.filter { dark ? $0.hasDark : $0.hasLight }.map(\.key)
+        let selection = !custom.contains(stored) && library.customThemes.contains { $0.key == stored } ? "default" : stored
         let keys = BuiltinThemes.keys + custom + (BuiltinThemes.keys.contains(selection) || custom.contains(selection) ? [] : [selection])
         return VStack(alignment: .leading, spacing: UI.s(6)) {
             HStack {

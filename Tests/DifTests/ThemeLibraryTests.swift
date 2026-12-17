@@ -112,6 +112,24 @@ final class ThemeLibraryTests: XCTestCase {
         XCTAssertEqual(restarted.spec, mixed)
     }
 
+    func testSingleModesMergeInEitherOrder() throws {
+        for darkFirst in [true, false] {
+            let library = ThemeLibrary(key: "default", folder: folder.appendingPathComponent(String(darkFirst)))
+            let night = try write(##"{"name":"Mix","base":"dracula","dark":{"ui.accent":"#123456"}}"##, to: "night.json")
+            let day = try write(##"{"name":"Mix","base":"solarized","light":{"ui.accent":"#abcdef"}}"##, to: "day.json")
+            _ = try library.importTheme(from: darkFirst ? night : day)
+            XCTAssertEqual(library.customThemes.first?.hasDark, darkFirst)
+            XCTAssertEqual(library.customThemes.first?.hasLight, !darkFirst)
+            _ = try library.importTheme(from: darkFirst ? day : night)
+            _ = try library.importTheme(from: night)
+            XCTAssertEqual(library.customThemes.count, 1)
+            let mix = try XCTUnwrap(library.customThemes.first)
+            XCTAssertTrue(mix.hasDark && mix.hasLight)
+            XCTAssertEqual(mix.spec.light, try ThemeLibrary.read(day).light)
+            XCTAssertEqual(mix.spec.dark, try ThemeLibrary.read(night).dark)
+        }
+    }
+
     func testTheFolderListsTheFilesThatRead() throws {
         _ = try write("{\"name\": \"b theme\", \"dark\": {\"ui.window\": \"#111\"}}", to: "b.json", in: folder)
         _ = try write("{\"dark\": {\"ui.window\": \"#222\"}}", to: "A.json", in: folder)

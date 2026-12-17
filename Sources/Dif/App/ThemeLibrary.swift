@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct CustomTheme: Equatable, Identifiable {
     /// What Settings keeps: `custom:` and the file's name.
     let key: String
+    let hasLight: Bool
+    let hasDark: Bool
     let spec: ThemeSpec
     var name: String { spec.name }
     var id: String { key }
@@ -125,9 +127,6 @@ final class ThemeLibrary {
 
     // MARK: Import and export
 
-    /// Copies a theme file into the themes folder, as it is. A theme of the same name there is replaced: importing a
-    /// theme again after editing it is how a change gets in. Returns the key it goes by, its name, and whether one was
-    /// replaced; the error says what is wrong with the file.
     func importTheme(from source: URL) throws -> (key: String, name: String, replaced: Bool) {
         let data: Data
         do {
@@ -143,7 +142,21 @@ final class ThemeLibrary {
         let target = folder.appendingPathComponent(stem + ".json")
         let same = source.standardizedFileURL.resolvingSymlinksInPath() == target.standardizedFileURL.resolvingSymlinksInPath()
         let replaced = fm.fileExists(atPath: target.path) && !same
-        if !same { try data.write(to: target, options: .atomic) }
+        if !same {
+            var output = data
+            if replaced, file.light.isEmpty || file.dark.isEmpty {
+                let previous = try Self.parse(target)
+                if (previous.name ?? stem) == name,
+                   (file.light.isEmpty && !previous.light.isEmpty) || (file.dark.isEmpty && !previous.dark.isEmpty) {
+                    var merged = file.resolve(fallbackName: name)
+                    let existing = previous.resolve(fallbackName: name)
+                    if file.light.isEmpty { merged.light = existing.light }
+                    if file.dark.isEmpty { merged.dark = existing.dark }
+                    output = Data(ThemeFile.write(merged).utf8)
+                }
+            }
+            try output.write(to: target, options: .atomic)
+        }
         refreshCustomThemes()
         return (Self.customPrefix + stem, name, replaced)
     }
@@ -165,7 +178,11 @@ final class ThemeLibrary {
 
     /// A theme file, its colours filled in; named after the file when it has no name of its own.
     nonisolated static func read(_ url: URL) throws -> ThemeSpec {
-        try ThemeFile.read(text(try Data(contentsOf: url))).resolve(fallbackName: url.deletingPathExtension().lastPathComponent)
+        try parse(url).resolve(fallbackName: url.deletingPathExtension().lastPathComponent)
+    }
+
+    private nonisolated static func parse(_ url: URL) throws -> ThemeFile {
+        try ThemeFile.read(text(try Data(contentsOf: url)))
     }
 
     /// The theme files in `folder` that read, by name.
@@ -174,8 +191,10 @@ final class ThemeLibrary {
         return urls
             .filter { $0.pathExtension.lowercased() == "json" }
             .compactMap { url in
-                guard let spec = try? read(url) else { return nil }
-                return CustomTheme(key: customPrefix + url.deletingPathExtension().lastPathComponent, spec: spec)
+                guard let file = try? parse(url) else { return nil }
+                let stem = url.deletingPathExtension().lastPathComponent
+                return CustomTheme(key: customPrefix + stem, hasLight: !file.light.isEmpty, hasDark: !file.dark.isEmpty,
+                                   spec: file.resolve(fallbackName: stem))
             }
             .sorted { ($0.name.lowercased(), $0.key) < ($1.name.lowercased(), $1.key) }
     }

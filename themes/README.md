@@ -12,9 +12,9 @@ The same theme file works on Mac, Windows and Linux.
 
 1. In **Settings ▸ Themes**, choose both palettes and click **Export Current Theme…**. The JSON file combines all the colors from your selected light and dark palettes.
 2. Open it in any text editor and change the name and the colors you want.
-3. Choose **Import Theme…** and pick the file. DiffCode copies it into its themes folder. Select its card under **Custom** in either mode to apply it there.
+3. Choose **Import Theme…** and pick the file. Under **Custom**, the theme appears only in modes for which the file supplies colors. Select its card to apply it.
 
-Importing a file with the same name again replaces the copy: that is how a change gets in. You can also edit the copy in the themes folder (**Show Themes Folder** on the same page); DiffCode reads it again when you switch back to the app.
+Importing a theme with the same name updates only the modes supplied. Importing a dark palette and a light palette in either order combines them into one theme. Each side uses its own `base` before merging. You can also edit the copy in the themes folder (**Show Themes Folder** on the same page); DiffCode reads it again when you switch back to the app.
 
 | | Themes folder |
 |---|---|
