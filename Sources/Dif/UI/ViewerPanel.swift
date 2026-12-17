@@ -30,9 +30,9 @@ struct MarkdownHost: NSViewRepresentable {
     func updateNSView(_ view: MarkdownView, context: Context) {}
 }
 
-/// Right column: the diff or file viewer.
+/// Right column: the diff or file viewer. With no project, for a file shown on its own while the list is empty.
 struct ViewerPanel: View {
-    let project: Project
+    let project: Project?
     @Environment(AppStore.self) private var store
 
     var body: some View {
@@ -40,7 +40,7 @@ struct ViewerPanel: View {
         VStack(spacing: 0) {
             ViewerHeader(project: project)
             Rectangle().fill(Color.difHairline).frame(height: 1)
-            if viewer.showsConflicts, let request = viewer.request, request.root == project.url {
+            if viewer.showsConflicts, let request = viewer.request, let project, request.root == project.url {
                 ConflictBar(project: project, path: request.path)
             }
             if viewer.findVisible { FindBar() }
@@ -81,7 +81,7 @@ struct ViewerPanel: View {
     @ViewBuilder
     private func overlay(_ viewer: ViewerModel) -> some View {
         if viewer.request == nil {
-            ViewerEmptyState(project: project).background(Color.difWindow)
+            if let project { ViewerEmptyState(project: project).background(Color.difWindow) } else { Color.difWindow }
         } else if let doc = viewer.document {
             switch doc.content {
             case .image(let old, let new):
@@ -160,7 +160,7 @@ private struct ConflictBar: View {
 }
 
 private struct ViewerHeader: View {
-    let project: Project
+    let project: Project?
     @Environment(AppStore.self) private var store
 
     /// How much a narrow column leaves out, least needed first: the counts, then the view toggles (they have
@@ -199,7 +199,7 @@ private struct ViewerHeader: View {
             if let request = viewer.request {
                 FileIcon(path: request.path, size: 13)
                 if shed != .name {
-                    PathLabel(request: request, milliseconds: viewer.loadMilliseconds)
+                    PathLabel(request: request, milliseconds: viewer.loadMilliseconds, standalone: viewer.isStandalone)
                 }
                 if viewer.isDirty {
                     // Typed and not yet written; it goes to the file a moment after typing stops.
@@ -232,7 +232,7 @@ private struct ViewerHeader: View {
                             .fixedSize()
                     }
                 }
-            } else {
+            } else if let project {
                 Text(project.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Color.difText2)
             }
             Spacer(minLength: 8)
@@ -328,10 +328,13 @@ private struct PathLabel: View {
     /// The time taken to load, diff and highlight the file: in the path's tooltip, not in the header, where it was a
     /// number that changed with every file.
     var milliseconds: Double = 0
+    /// A file in no repository, shown on its own: its folder is where it is on the disk.
+    var standalone = false
 
     var body: some View {
         let name = (request.path as NSString).lastPathComponent
-        let directory = (request.path as NSString).deletingLastPathComponent
+        let directory = standalone ? (request.root.path as NSString).abbreviatingWithTildeInPath
+                                   : (request.path as NSString).deletingLastPathComponent
         HStack(spacing: 6) {
             Text(name)
                 .font(.ui(size: 13, weight: .semibold))
@@ -359,7 +362,8 @@ private struct PathLabel: View {
     }
 
     private var tooltip: String {
-        let path = request.oldPath.map { "\($0) → \(request.path)" } ?? request.path
+        let path = standalone ? request.root.appendingPathComponent(request.path).path
+                              : request.oldPath.map { "\($0) → \(request.path)" } ?? request.path
         guard milliseconds > 0 else { return path }
         let ms = String(format: "%.0f", milliseconds)
         return path + "\n" + L("Loaded in \(ms) ms", "加载用时 \(ms) ms")

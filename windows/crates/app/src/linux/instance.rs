@@ -16,7 +16,7 @@ pub struct Message {
     /// The desktop's startup notification (Wayland's activation token, or X11's startup id): the window it brings
     /// forward is let to take the focus.
     pub startup: Option<String>,
-    /// A folder with no repository, for the main window to say so of.
+    /// A folder with no repository, for the main window to say so of, or a file for it to open.
     pub folder: Option<PathBuf>,
 }
 

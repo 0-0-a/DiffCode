@@ -428,6 +428,8 @@ impl App {
         let Some(comparison) = p.comparison.clone() else { return };
         let Some(sel) = p.compare_selected_id.clone() else { return };
         let Some(change) = p.compare_changes.iter().find(|c| ChangeRow::change_id(c) == sel).cloned() else { return };
+        self.leave_loose_file();
+        let p = self.project(id).expect("project");
         if p.browsed_path.as_deref() != Some(change.path.as_str()) {
             self.project_mut(id).expect("project").browsed_path = None;
         }

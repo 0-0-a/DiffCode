@@ -493,6 +493,22 @@ pub fn repository_root(path: &Path) -> Option<PathBuf> {
     if p.is_empty() { None } else { Some(path_from_git(path, p)) }
 }
 
+/// The repository a file is in, and the file's path there (slashes, from its top): a file dropped on the window opens
+/// in it. None outside any work tree, in a repository's `.git` folder too.
+pub fn file_in_repository(file: &Path) -> Option<(PathBuf, String)> {
+    let folder = file.parent()?;
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    // The folder's place in the work tree as git gives it, whatever links led to it and in whatever case.
+    let out = run_string(folder, ["rev-parse", "--show-toplevel", "--show-prefix"]).ok()?;
+    let mut lines = out.lines();
+    let top = lines.next()?.trim();
+    if top.is_empty() {
+        return None;
+    }
+    let prefix = lines.next().unwrap_or_default();
+    Some((path_from_git(folder, top), format!("{prefix}{name}")))
+}
+
 /// Why git would not take a folder as a repository, when the reason is not just that there is none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -616,9 +632,21 @@ pub fn parse_worktrees(text: &str, path: impl Fn(&str) -> PathBuf) -> Vec<Worktr
 /// The most repositories one chosen folder adds.
 pub const DISCOVERY_LIMIT: usize = 60;
 
-/// The repositories a folder the user chose stands for: the one it is in, or those inside a plain folder
-/// (`max_depth` levels down), each followed by the independent repositories inside it (a workspace that is a
-/// repository itself, with others in it).
+/// The repository a folder the user chose stands for: the one it is in. Not a folder inside one that holds
+/// repositories of its own (#111), as a folder in a home kept in git holds a workspace: that one stands for those, as
+/// a plain folder does, and None says so. None for a plain folder too. On another computer, the one it is in.
+pub fn chosen_repository(directory: &Path, max_depth: usize) -> Option<PathBuf> {
+    let root = repository_root(directory)?;
+    if ssh::is_remote(directory) || directory.join(".git").exists() {
+        return Some(root);
+    }
+    let own = nested_repositories(directory, max_depth).into_iter().any(|r| is_independent_repository(&r));
+    (!own).then_some(root)
+}
+
+/// The repositories a folder the user chose stands for: the one it is in (`chosen_repository`), or those inside a
+/// plain folder (`max_depth` levels down), each followed by the independent repositories inside it (a workspace that
+/// is a repository itself, with others in it).
 pub fn repositories_for(directory: &Path, max_depth: usize) -> Vec<PathBuf> {
     fn add(repository: PathBuf, found: &mut Vec<PathBuf>) {
         if found.len() >= DISCOVERY_LIMIT || found.contains(&repository) {
@@ -639,11 +667,15 @@ pub fn repositories_for(directory: &Path, max_depth: usize) -> Vec<PathBuf> {
         };
     }
     let mut found = Vec::new();
-    match repository_root(directory) {
+    match chosen_repository(directory, max_depth) {
         Some(root) => add(root, &mut found),
         None => {
+            // A folder inside a repository (#111): the linked work trees in it belong to that one.
+            let inside = repository_root(directory).is_some();
             for repository in nested_repositories(directory, max_depth) {
-                add(repository, &mut found);
+                if !inside || is_independent_repository(&repository) {
+                    add(repository, &mut found);
+                }
             }
         }
     }
@@ -652,8 +684,9 @@ pub fn repositories_for(directory: &Path, max_depth: usize) -> Vec<PathBuf> {
 
 /// The independent repositories in a repository's work tree, by what git says of its folders: one git does not
 /// track is a candidate, and an ignored one counts only when it is a repository itself, so nothing is looked for
-/// inside `node_modules` and the like. Not submodules (tracked), not hidden folders, and not linked work trees,
-/// which belong to a repository rather than stand beside it.
+/// inside `node_modules` and the like. Its submodules that are checked out count too (#110), as `.gitmodules` names
+/// them. Not hidden folders found by looking, and not linked work trees, which belong to a repository rather than
+/// stand beside it.
 pub fn repositories_inside(repository: &Path) -> Vec<PathBuf> {
     let folders = |ignored: bool| -> Vec<PathBuf> {
         let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"];
@@ -680,8 +713,40 @@ pub fn repositories_inside(repository: &Path) -> Vec<PathBuf> {
         }
     }
     found.extend(folders(true).into_iter().filter(|f| is_independent_repository(f)));
+    for module in submodules(repository) {
+        if !found.contains(&module) {
+            found.push(module);
+        }
+    }
     found.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
     found
+}
+
+/// The submodules of a repository that are checked out (#110), by the paths `.gitmodules` gives them; none when it
+/// has no such file.
+pub fn submodules(repository: &Path) -> Vec<PathBuf> {
+    if !repository.join(".gitmodules").is_file() {
+        return Vec::new();
+    }
+    let output = cmd(repository, ["config", "-z", "--file", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]).run().unwrap_or_default();
+    parse_submodule_paths(&output)
+        .into_iter()
+        .map(|path| path.split('/').filter(|part| !part.is_empty()).fold(repository.to_path_buf(), |folder, part| folder.join(part)))
+        .filter(|folder| folder.join(".git").exists() && is_independent_repository(folder))
+        .collect()
+}
+
+/// The paths in `git config -z --get-regexp` output for submodules' `path` keys: "key\nvalue" entries, NUL-separated.
+pub fn parse_submodule_paths(output: &[u8]) -> Vec<String> {
+    output
+        .split(|b| *b == 0)
+        .filter_map(|entry| {
+            let text = String::from_utf8_lossy(entry);
+            let (_, value) = text.split_once('\n')?;
+            let value = value.trim_end_matches('/').to_string();
+            (!value.is_empty()).then_some(value)
+        })
+        .collect()
 }
 
 /// Whether a folder is a repository of its own: `.git` is a folder, or a file that names one elsewhere
@@ -1767,9 +1832,104 @@ worktree /w/gone\nHEAD 4d15\ndetached\nprunable gitdir file points to non-existe
             "workspace/web",
         ];
         assert_eq!(names(repositories_for(&workspace, 3)), expected);
-        assert_eq!(names(repositories_for(&workspace.join("docs"), 3)), expected);
+        // A folder in it that holds a repository of its own stands for that one, as a plain folder does (#111).
+        assert_eq!(names(repositories_for(&workspace.join("docs"), 3)), ["workspace/docs/handbook"]);
         assert_eq!(names(repositories_for(&base, 3)), expected);
         assert_eq!(names(repositories_for(&workspace.join("web"), 3)), ["workspace/web"]);
+    }
+
+    /// Issue #111: a folder inside a repository, not its top, that holds repositories of its own stands for those, as
+    /// a plain folder does; one that holds none, and the repository's top, stand for the repository.
+    #[test]
+    fn a_folder_inside_a_repository_stands_for_the_repositories_it_holds() {
+        if !is_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let home = base.join("home");
+        let init = |at: &Path| {
+            std::fs::create_dir_all(at).unwrap();
+            cmd(at, ["init", "-q", "-b", "main"]).run().unwrap();
+        };
+        // A home kept in git, a workspace two folders down in it with two repositories, and a plain folder beside it.
+        init(&home);
+        let workspace = home.join("code").join("workspace");
+        init(&workspace.join("api"));
+        init(&workspace.join("web"));
+        std::fs::create_dir_all(home.join("code").join("notes")).unwrap();
+
+        let same = |found: Option<PathBuf>, expected: &Path| found.is_some_and(|f| f.canonicalize().unwrap() == expected);
+        assert_eq!(chosen_repository(&workspace, 3), None);
+        assert!(same(chosen_repository(&home.join("code").join("notes"), 3), &home));
+        assert!(same(chosen_repository(&home, 3), &home));
+        assert!(same(chosen_repository(&workspace.join("api"), 3), &workspace.join("api")));
+        assert_eq!(chosen_repository(&base, 3), None);
+
+        let names = |found: Vec<PathBuf>| -> Vec<String> {
+            found
+                .iter()
+                .map(|p| p.canonicalize().unwrap().strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/"))
+                .collect()
+        };
+        assert_eq!(names(repositories_for(&workspace, 3)), ["home/code/workspace/api", "home/code/workspace/web"]);
+        assert_eq!(names(repositories_for(&home.join("code").join("notes"), 3))[0], "home");
+    }
+
+    /// Issue #110: a repository's submodules that are checked out are found inside it; one not checked out is not.
+    #[test]
+    fn a_repository_brings_its_submodules() {
+        if !is_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let git = |at: &Path, args: &[&str]| {
+            std::fs::create_dir_all(at).unwrap();
+            let identity = ["-c", "user.name=Test Author", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"];
+            cmd(at, identity.iter().chain(args).copied()).run().unwrap();
+        };
+        let library = base.join("library");
+        git(&library, &["init", "-q", "-b", "main"]);
+        std::fs::write(library.join("lib.txt"), "lib\n").unwrap();
+        git(&library, &["add", "-A"]);
+        git(&library, &["commit", "-q", "-m", "Library"]);
+        let app = base.join("app");
+        git(&app, &["init", "-q", "-b", "main"]);
+        let source = library.to_string_lossy().replace('\\', "/");
+        git(&app, &["submodule", "add", "-q", &source, "libs/x"]);
+        git(&app, &["submodule", "add", "-q", &source, "libs/y"]);
+        git(&app, &["commit", "-q", "-m", "Submodules"]);
+        // One left out of the work tree: its folder stays, empty.
+        git(&app, &["submodule", "deinit", "-q", "-f", "libs/y"]);
+
+        assert_eq!(parse_submodule_paths(b"submodule.x.path\nlibs/x\0submodule.y.path\nlibs/y\0"), ["libs/x", "libs/y"]);
+        let found: Vec<PathBuf> = repositories_inside(&app).iter().map(|p| p.canonicalize().unwrap()).collect();
+        assert_eq!(found, [app.join("libs").join("x")]);
+        let all: Vec<PathBuf> = repositories_for(&app, 3).iter().map(|p| p.canonicalize().unwrap()).collect();
+        assert_eq!(all, [app.clone(), app.join("libs").join("x")]);
+    }
+
+    /// A file dropped on the window: the repository it is in and its path there; none outside one or in `.git`.
+    #[test]
+    fn a_file_is_found_in_its_repository() {
+        if !is_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let repo = base.join("shop");
+        std::fs::create_dir_all(repo.join("docs").join("plans")).unwrap();
+        cmd(&repo, ["init", "-q", "-b", "main"]).run().unwrap();
+        std::fs::write(repo.join("docs").join("plans").join("plan.md"), "# Plan\n").unwrap();
+        std::fs::write(repo.join("README.md"), "# Shop\n").unwrap();
+        std::fs::write(base.join("design.md"), "# Design\n").unwrap();
+
+        let found = |file: PathBuf| file_in_repository(&file).map(|(root, path)| (root.canonicalize().unwrap(), path));
+        assert_eq!(found(repo.join("docs").join("plans").join("plan.md")), Some((repo.clone(), "docs/plans/plan.md".to_string())));
+        assert_eq!(found(repo.join("README.md")), Some((repo.clone(), "README.md".to_string())));
+        assert_eq!(found(base.join("design.md")), None);
+        assert_eq!(found(repo.join(".git").join("HEAD")), None);
     }
 
     #[test]

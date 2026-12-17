@@ -562,6 +562,8 @@ enum DebugHooks {
             // The sidebar menu's Refresh on the current project.
             if let project = store.currentProject { store.refreshAndDiscover(project) }
         case "addproject": store.addProjects([URL(fileURLWithPath: argument)])
+        case "closefile": store.closeViewerFile()
+        case "pause": break
         case "groupfold":
             // "groupfold:ws": folds or unfolds the group of the folder of that name (#32).
             if let folder = store.projectGroups.first(where: { ($0 as NSString).lastPathComponent == argument }) { store.toggleCollapsed(group: folder) }

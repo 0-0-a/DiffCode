@@ -446,6 +446,15 @@ enum Git {
     /// The most repositories one chosen folder adds.
     static let discoveryLimit = 60
 
+    /// The repository a folder the user chose stands for: the one it is in. Not a folder inside one that holds
+    /// repositories of its own (#111), as a workspace in a home folder kept in git does: that one stands for those, as a
+    /// plain folder does, `depth` levels down. Nil for a plain folder. On another computer, the one it is in, as before.
+    static func chosenRepository(for directory: URL, depth: Int = Settings.defaultScanDepth) async -> URL? {
+        guard let root = await repositoryRoot(for: directory) else { return nil }
+        if directory.isSSH || FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) { return root }
+        return nestedRepositories(in: directory, maxDepth: depth).contains(where: isIndependentRepository) ? nil : root
+    }
+
     /// The repositories a folder the user chose stands for: the one it is in, or those inside a plain folder
     /// (`depth` levels down, D#101), each followed by the independent repositories inside it (a workspace that is a
     /// repository itself, with others in it).
@@ -463,22 +472,28 @@ enum Git {
             found.append(repository)
             for inner in await repositories(inside: repository) { await add(inner) }
         }
-        if let root = await repositoryRoot(for: directory) {
+        if let root = await chosenRepository(for: directory, depth: depth) {
             await add(root)
         } else {
-            for repository in nestedRepositories(in: directory, maxDepth: depth) { await add(repository) }
+            // A folder inside a repository (#111): the linked work trees in it belong to that one.
+            let inside = await repositoryRoot(for: directory) != nil
+            for repository in nestedRepositories(in: directory, maxDepth: depth) where !inside || isIndependentRepository(repository) {
+                await add(repository)
+            }
         }
         return found
     }
 
     /// The independent repositories in a repository's work tree, by what git says of its folders: one git does
     /// not track is a candidate, and an ignored one counts only when it is a repository itself, so nothing is
-    /// looked for inside `node_modules` and the like. Not submodules (tracked), not hidden folders, and not linked
-    /// work trees, which belong to a repository rather than stand beside it.
+    /// looked for inside `node_modules` and the like. Its submodules too, once checked out (#110), as `.gitmodules`
+    /// names them. Not hidden folders git does not track, and not linked work trees, which belong to a repository
+    /// rather than stand beside it.
     static func repositories(inside repository: URL) async -> [URL] {
         let list = ["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--no-empty-directory"]
         async let untrackedOutput = try? run(list, in: repository)
         async let ignoredOutput = try? run(list + ["--ignored"], in: repository)
+        let hasModules = FileManager.default.fileExists(atPath: repository.appendingPathComponent(".gitmodules").path)
         func folders(_ data: Data?) -> [URL] {
             (data ?? Data()).split(separator: 0).compactMap { entry in
                 guard entry.last == UInt8(ascii: "/") else { return nil }
@@ -496,6 +511,15 @@ enum Git {
             }
         }
         found += folders(await ignoredOutput).filter(isIndependentRepository)
+        // Each entry is the key, a line break and the path.
+        let modulesOutput = hasModules
+            ? try? await run(["config", "-z", "--file", ".gitmodules", "--get-regexp", #"^submodule\..*\.path$"#], in: repository) : nil
+        let modules = (modulesOutput ?? Data()).split(separator: 0).compactMap { entry -> URL? in
+            guard let value = entry.split(separator: UInt8(ascii: "\n"), maxSplits: 1).dropFirst().first else { return nil }
+            return repository.appendingPathComponent(String(decoding: value, as: UTF8.self), isDirectory: true)
+        }
+        let listed = Set(found.map(\.standardizedFileURL.path))
+        found += modules.filter { !listed.contains($0.standardizedFileURL.path) && isIndependentRepository($0) }
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 

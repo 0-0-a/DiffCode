@@ -134,6 +134,9 @@ struct RootView: View {
                             .zIndex(6)
                     }
                 }
+            } else if store.viewer.isStandalone {
+                // A file dropped on an empty window, shown on its own.
+                ViewerPanel(project: nil).placed(in: viewerRect)
             } else {
                 WelcomeView().placed(in: viewerRect)
             }

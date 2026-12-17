@@ -60,9 +60,53 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(names(found), expected)
     }
 
-    func testAFolderInsideTheRepositoryAddsTheSame() async {
-        let found = await Git.repositories(for: base.appendingPathComponent("workspace/docs"))
+    /// A folder inside the repository that holds none of its own adds the repository, as choosing it would.
+    func testAFolderInsideTheRepositoryAddsTheSame() async throws {
+        let notes = base.appendingPathComponent("workspace/notes")
+        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+        let found = await Git.repositories(for: notes)
         XCTAssertEqual(names(found), expected)
+        let chosen = await Git.chosenRepository(for: notes)
+        XCTAssertEqual(chosen.map { names([$0]) }, ["workspace"])
+    }
+
+    /// #111: a folder inside the repository that holds repositories of its own stands for those, as a plain folder
+    /// does; the repository around it is not added.
+    func testAFolderInsideTheRepositoryWithRepositoriesStandsForThose() async {
+        let tools = base.appendingPathComponent("workspace/tools")
+        let found = await Git.repositories(for: tools, depth: 3)
+        XCTAssertEqual(names(found), ["workspace/tools/deep/thing"])
+        let chosen = await Git.chosenRepository(for: tools, depth: 3)
+        XCTAssertNil(chosen)
+        let docs = await Git.repositories(for: base.appendingPathComponent("workspace/docs"))
+        XCTAssertEqual(names(docs), ["workspace/docs/handbook"])
+        // Too deep to find at the depth set: the repository it is in, as before.
+        let shallow = await Git.chosenRepository(for: tools, depth: 1)
+        XCTAssertEqual(shallow.map { names([$0]) }, ["workspace"])
+        // The repository's own folder is still the repository.
+        let own = await Git.chosenRepository(for: base.appendingPathComponent("workspace"))
+        XCTAssertEqual(own.map { names([$0]) }, ["workspace"])
+    }
+
+    /// #110: a repository's submodules, once checked out, are listed under it like the repositories inside it; one
+    /// not checked out is not.
+    func testSubmodulesAreFound() async throws {
+        let library = base.appendingPathComponent("library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try git(library, "init", "-q", "-b", "main")
+        try Data("library\n".utf8).write(to: library.appendingPathComponent("README.md"))
+        try git(library, "add", "-A")
+        try git(library, "commit", "-q", "-m", "Library")
+        let app = base.appendingPathComponent("app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try git(app, "init", "-q", "-b", "main")
+        try git(app, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "libs/core")
+        try git(app, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "libs/extra")
+        try git(app, "commit", "-q", "-m", "Libraries")
+        // Not checked out: as a fresh clone has it until `git submodule update --init`.
+        try git(app, "submodule", "deinit", "-q", "-f", "libs/extra")
+        let found = await Git.repositories(for: app)
+        XCTAssertEqual(names(found), ["app", "app/libs/core"])
     }
 
     func testAPlainFolderLooksInsideTheRepositoriesItFinds() async {

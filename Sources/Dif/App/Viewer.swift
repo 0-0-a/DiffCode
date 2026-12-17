@@ -9,6 +9,9 @@ import Observation
 @Observable
 final class ViewerModel: CodeCanvasDelegate {
     var request: DiffRequest?
+    /// The file on screen is one in no repository, shown on its own (a file dropped on the window): the lists leave it
+    /// alone, and no git command asks about it. Anything else opened, or clearing, ends it.
+    private(set) var isStandalone = false
     var document: DiffDocument?
     /// Where the left side ends in the canvas, side by side (nil otherwise): the titles above the sides follow it.
     var dividerX: CGFloat?
@@ -162,6 +165,7 @@ final class ViewerModel: CodeCanvasDelegate {
             if let line, document != nil, !isLoading { reveal(line: line) } else if line != nil { pendingLine = line }
             return
         }
+        isStandalone = false
         if let current = self.request, let editor, editor.hasEdits, !isLoading,
            current.root == request.root, current.path == request.path {
             // The file being edited, asked for again because the typing changed its status: it left the list,
@@ -179,6 +183,12 @@ final class ViewerModel: CodeCanvasDelegate {
             }
         }
         load(request, line: line, preserveScroll: preserveScroll)
+    }
+
+    /// Shows a file in no repository on its own; see `isStandalone`.
+    func openStandalone(_ file: URL) {
+        open(DiffRequest(root: file.deletingLastPathComponent(), path: file.lastPathComponent, oldPath: nil, kind: nil, source: .file))
+        isStandalone = true
     }
 
     func reload() {
@@ -241,6 +251,7 @@ final class ViewerModel: CodeCanvasDelegate {
 
     func clear() {
         saveEdits()
+        isStandalone = false
         loadTask?.cancel()
         blameTask?.cancel()
         annotationHover = nil

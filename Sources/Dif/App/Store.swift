@@ -421,15 +421,33 @@ final class AppStore {
             var landed: Project?
             var rejected = 0
             var refusal: Git.Refusal?
+            // The first file dropped (rather than a folder), and the repository it is in: it opens once all are in.
+            var file: (url: URL, root: URL?)?
             for url in urls {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
                 let directory = isDirectory.boolValue ? url : url.deletingLastPathComponent()
-                // The repository chosen, or those in a plain folder, and the repositories inside them.
-                let roots = await Git.repositories(for: directory, depth: self.settings.scanDepth)
+                let roots: [URL]
+                if isDirectory.boolValue {
+                    // The repository chosen, or those in a plain folder, and the repositories inside them.
+                    roots = await Git.repositories(for: directory, depth: self.settings.scanDepth)
+                } else {
+                    // A file: the repository it is in, never the ones beside it; in none, it shows on its own. In
+                    // one git will not open (another user's), git's reason, as for a folder.
+                    let root = await Git.repositoryRoot(for: directory)
+                    if root == nil, let reason = await Git.refusal(at: directory) {
+                        rejected += 1
+                        refusal = refusal ?? reason
+                        continue
+                    }
+                    if file == nil { file = (url, root) }
+                    guard let root else { continue }
+                    roots = await Git.repositories(for: root, depth: self.settings.scanDepth)
+                }
                 // A plain folder stays in the list as the group of its repositories (#32), in the main window: a
                 // window of one folder is that group already.
-                if !roots.isEmpty, isDirectory.boolValue, self.single == nil, await Git.repositoryRoot(for: directory) == nil {
+                if !roots.isEmpty, isDirectory.boolValue, self.single == nil,
+                   await Git.chosenRepository(for: directory, depth: self.settings.scanDepth) == nil {
                     let folder = directory.standardizedFileURL.path
                     if !self.projectGroups.contains(folder) { self.projectGroups.append(folder) }
                 }
@@ -460,7 +478,9 @@ final class AppStore {
             }
             // A work tree just added goes under its repository now, not at that one's next look.
             for project in self.projects where project.worktreeOf == nil { self.syncWorktrees(of: project, force: true) }
-            if let landed {
+            if let file, self.openDropped(file.url, in: file.root) {
+                // The file dropped is on screen, in its repository or on its own.
+            } else if let landed {
                 self.select(landed)
             } else if rejected > 0 {
                 if let refusal {
@@ -823,6 +843,26 @@ final class AppStore {
         }
     }
 
+    /// Opens a file dropped on the window: in its repository's project, picked in the tree as a click there would; in no
+    /// repository, on its own. False when its repository is not in the list after all (access refused).
+    private func openDropped(_ url: URL, in root: URL?) -> Bool {
+        guard let root else {
+            viewer.openStandalone(url)
+            focusViewer()
+            return true
+        }
+        let rootPath = root.resolvingSymlinksInPath().path
+        let filePath = url.resolvingSymlinksInPath().path
+        guard filePath.hasPrefix(rootPath + "/"),
+              let project = projects.first(where: { $0.key == root.standardizedFileURL.path }) else { return false }
+        let path = String(filePath.dropFirst(rootPath.count + 1))
+        select(project)
+        _ = project.revealInTree(path, flash: false)
+        browse(path, in: project, line: nil)
+        focusViewer()
+        return true
+    }
+
     /// Selects the worktree at `path` once git lists it (one just made, #104).
     func awaitWorktree(_ path: String) {
         awaitedSelection = path
@@ -848,6 +888,8 @@ final class AppStore {
             selectedProjectID = project.id
             persistProjects()
         }
+        // A file shown on its own gives way to the project picked.
+        if viewer.isStandalone, viewer.saveEdits() { viewer.clear() }
         updateDormancy()
         project.refresh()
         syncViewer()
@@ -888,6 +930,11 @@ final class AppStore {
     /// Points the viewer at whatever the current project's selection implies: the file being browsed
     /// by path if there is one, otherwise the selection of the list column.
     func syncViewer() {
+        // A file shown on its own stays until something else is picked; only its own changes on disk come in.
+        if viewer.isStandalone {
+            viewer.reloadIfStale(base: nil)
+            return
+        }
         guard let project = currentProject else {
             viewer.clear()
             return
@@ -1227,6 +1274,13 @@ final class AppStore {
     /// The × in the viewer's header (#87): closes the file on screen, whether it was opened from the tree, a search or a
     /// list. The viewer shows nothing until a file is picked again; the lists keep everything else as it was.
     func closeViewerFile() {
+        // A file shown on its own: what the project had on screen comes back.
+        if viewer.isStandalone {
+            guard viewer.saveEdits() else { return }
+            viewer.clear()
+            syncViewer()
+            return
+        }
         guard let project = currentProject, viewer.request != nil, viewer.saveEdits() else { return }
         viewerClosed(project)
         viewer.clear()

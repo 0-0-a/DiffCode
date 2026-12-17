@@ -145,6 +145,9 @@ pub struct Viewer {
     blame_generation: u64,
     /// Width of the last column shown, kept for the next file so its text does not move when its blame arrives.
     annotation_columns: Option<usize>,
+    /// The file on screen was opened on its own, from outside any repository (a file dropped on the window): git has
+    /// nothing to tell of it.
+    pub loose: bool,
 }
 
 impl Default for Viewer {
@@ -189,6 +192,7 @@ impl Default for Viewer {
             remote_writes: HashMap::new(),
             remote_writes_refused: Vec::new(),
             annotating: false,
+            loose: false,
             is_blaming: false,
             blame_at: None,
             blame_generation: 0,
@@ -295,6 +299,7 @@ impl Viewer {
             }
             return;
         }
+        self.loose = false;
         let editing = self.canvas.editor.as_ref().is_some_and(|e| e.has_edits());
         if let Some(current) = self.request.clone() {
             if editing && !self.is_loading && current.root == request.root && current.path == request.path {
@@ -318,6 +323,13 @@ impl Viewer {
             }
         }
         self.load(request, line, preserve_scroll);
+    }
+
+    /// Shows a file on its own, from outside any repository: as a plain file, editable, with nothing of git's.
+    pub fn open_loose(&mut self, request: DiffRequest) {
+        self.set_base_stamp(None);
+        self.open(request, None, false);
+        self.loose = true;
     }
 
     pub fn reload(&mut self) {
@@ -413,6 +425,7 @@ impl Viewer {
         self.blame_generation += 1;
         self.canvas.annotation_hover = None;
         self.request = None;
+        self.loose = false;
         self.end_editing();
         self.is_loading = false;
         self.canvas.set_document(None, self.mode(), false);
@@ -1491,7 +1504,7 @@ impl Viewer {
     /// What `git blame` reads for the document on screen: the file in the working tree (rev None) or in a commit.
     fn blame_target(&self) -> Option<(String, Option<String>)> {
         let request = self.request.as_ref()?;
-        if self.is_loading || !self.is_text_document() {
+        if self.is_loading || !self.is_text_document() || self.loose {
             return None;
         }
         match &request.source {

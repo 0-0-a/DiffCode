@@ -33,7 +33,11 @@ pub struct ImageCache {
 }
 
 pub fn viewer_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect) {
-    let Some(id) = app.selected else { return };
+    // A file opened on its own shows with no project too, where the welcome would be.
+    let id = app.selected;
+    if id.is_none() && !app.viewer.loose {
+        return;
+    }
     let t = ui.theme;
     ui.fill(rect, t.window);
     let mut area = rect;
@@ -47,16 +51,16 @@ pub fn viewer_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &m
 }
 
 /// What is under the viewer's header: the bars, then the file or the comparison.
-fn viewer_body(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platform, id: ProjectId, mut area: Rect) {
+fn viewer_body(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn Platform, id: Option<ProjectId>, mut area: Rect) {
     let t = ui.theme;
-    let url = app.project(id).map(|p| p.url.clone());
+    let url = id.and_then(|id| app.project(id)).map(|p| p.url.clone());
     let conflict_path = app
         .viewer
         .request
         .as_ref()
         .filter(|r| app.viewer.shows_conflicts() && Some(&r.root) == url.as_ref())
         .map(|r| r.path.clone());
-    if let Some(path) = conflict_path {
+    if let (Some(path), Some(id)) = (conflict_path, id) {
         let bar = area.take_top(t.s(36.0));
         conflict_bar(app, ui, id, &path, bar);
     }
@@ -230,7 +234,7 @@ fn text_content(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, area: R
 
 // MARK: - Header
 
-fn viewer_header(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
+fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) {
     let t = ui.theme;
     let cy = rect.center().y;
     let size = Size::new(t.s(26.0), t.s(24.0));
@@ -375,7 +379,7 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
     let mut x = rect.x + t.s(14.0);
     let end = right - t.s(8.0);
     let Some(request) = app.viewer.request.clone() else {
-        if let Some(p) = app.project(id) {
+        if let Some(p) = id.and_then(|id| app.project(id)) {
             ui.label(Rect::new(x, rect.y, (end - x).max(0.0), rect.h), &p.name, t.font_w(13.0, Weight::Medium), t.text2);
         }
         return;
@@ -400,7 +404,13 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
     };
     let small = t.font(11.0);
     let name = crate::core::util::file_name(&request.path).to_string();
-    let directory = request.path.rfind('/').map(|i| request.path[..i].to_string()).unwrap_or_default();
+    // A file opened on its own is named with the folder it is in, as it is in no project.
+    let loose = app.viewer.loose;
+    let directory = if loose {
+        request.root.to_string_lossy().into_owned()
+    } else {
+        request.path.rfind('/').map(|i| request.path[..i].to_string()).unwrap_or_default()
+    };
     let name_font = t.font_w(13.0, Weight::Semibold);
     // What does not fit beside the name gives way: the difference count first, then the line counts, then the chip.
     let min_name = ui.text_width(&name, name_font).ceil().min(t.s(90.0));
@@ -447,7 +457,11 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: ProjectId, rect: Rect) {
         x += w + t.s(8.0);
     }
     let hover = ui.interact(Id::new("viewer-path"), Rect::new(label_start, rect.y, (x - label_start).max(0.0), rect.h));
-    let mut tip = request.old_path.as_ref().map(|o| format!("{o} → {}", request.path)).unwrap_or_else(|| request.path.clone());
+    let mut tip = match &request.old_path {
+        _ if loose => crate::core::diff::join_repo_path(&request.root, &request.path).to_string_lossy().into_owned(),
+        Some(old) => format!("{old} → {}", request.path),
+        None => request.path.clone(),
+    };
     // The time taken to load, diff and highlight the file: here, not in the header, where it was a number that changed
     // with every file.
     let ms = app.viewer.load_milliseconds;
@@ -717,7 +731,7 @@ fn annotation_card(ui: &mut Ui, area: Rect, entry: &crate::core::annotations::An
 }
 
 /// Shown when nothing is open: the shortcuts worth knowing, as in an empty editor of the IDE.
-fn empty_state(app: &mut App, ui: &mut Ui, id: ProjectId, area: Rect) {
+fn empty_state(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, area: Rect) {
     let t = ui.theme;
     let r = ui.interact(ids::canvas(), area);
     if r.pressed {
@@ -737,7 +751,7 @@ fn empty_state(app: &mut App, ui: &mut Ui, id: ProjectId, area: Rect) {
     .into_iter()
     .filter(|(_, k)| !k.is_empty())
     .collect();
-    let clean = app.project(id).is_some_and(|p| p.has_loaded && p.changes().is_empty() && p.tab == ProjectTab::Changes);
+    let clean = id.and_then(|id| app.project(id)).is_some_and(|p| p.has_loaded && p.changes().is_empty() && p.tab == ProjectTab::Changes);
     let font = t.font(13.0);
     let row_h = t.s(28.0);
     let label_w = hints.iter().map(|(a, _)| ui.text_width(a, font).ceil()).fold(0.0, f32::max);

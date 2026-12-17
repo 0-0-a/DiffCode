@@ -933,7 +933,7 @@ fn render_app(args: &[String], out: &str, dark: bool) {
     // or put the keyboard where the keys go next; `--wait ms` lets work in the background (a fetch) finish.
     let steps: Vec<(String, String)> = args
         .windows(2)
-        .filter(|w| matches!(w[0].as_str(), "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait" | "--ctrlmouse"))
+        .filter(|w| matches!(w[0].as_str(), "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait" | "--ctrlmouse" | "--drop"))
         .map(|w| (w[0].clone(), w[1].clone()))
         .collect();
     for (kind, value) in steps {
@@ -983,6 +983,12 @@ fn render_app(args: &[String], out: &str, dark: bool) {
                 };
                 run(&mut app, &mut st, Some(Event::Key { key, mods, repeat: false }), false);
                 settle(&mut app, &mut st, &mut run, wait);
+            }
+            // `--drop a|b`: files and folders dropped on the window together, as from the file manager.
+            "--drop" => {
+                let paths: Vec<PathBuf> = value.split('|').map(PathBuf::from).collect();
+                run(&mut app, &mut st, Some(Event::Files(paths)), false);
+                settle(&mut app, &mut st, &mut run, 2500);
             }
             // `--ctrlmouse x,y`: the pointer there with Ctrl held, as over a link in the terminal (#106).
             "--ctrlmouse" => {
@@ -1117,7 +1123,7 @@ fn main() {
     if let Some(repository) = single {
         app.open_single(repository);
     }
-    // A folder with no repository: the main window says so.
+    // A folder with no repository: the main window says so. A file: it opens there, as one dropped on it.
     if let Some(folder) = handed {
         app.open_folders(vec![folder]);
     }
@@ -1179,7 +1185,7 @@ fn main() {
     if let Some(repository) = single {
         app.open_single(repository);
     }
-    // A folder with no repository: the main window says so.
+    // A folder with no repository: the main window says so. A file: it opens there, as one dropped on it.
     if let Some(folder) = handed {
         app.open_folders(vec![folder]);
     }

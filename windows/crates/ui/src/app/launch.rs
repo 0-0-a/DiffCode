@@ -6,17 +6,23 @@ use std::path::{Component, Path, PathBuf};
 /// What a launch opens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Launch {
-    /// The usual window; with a folder that holds no repository, which it says so of.
+    /// The usual window; with a folder that holds no repository, which it says so of, or a file, which it opens as one
+    /// dropped on it.
     Main(Option<PathBuf>),
     /// A folder's repositories in a window of their own.
     Single(SingleRepository),
 }
 
-/// What a launch with these arguments, in that working directory, opens (see `requested_folder`). Looks for the
+/// What a launch with these arguments, in that working directory, opens (see `requested_path`). Looks for the
 /// folder's repositories before there is a window: the one it is in, or those in it, `depth` levels down; the ones
-/// inside those come once the window is up, as looking for them takes git a while.
+/// inside those come once the window is up, as looking for them takes git a while. A file goes to the usual window,
+/// which opens it as one dropped on it: with the repository it is in, or on its own, never with the repositories
+/// beside it.
 pub fn decide(args: &[String], cwd: Option<&Path>, home: Option<&Path>, inside: &[PathBuf], depth: usize) -> Launch {
-    let Some(folder) = requested_folder(args, cwd, home, inside) else { return Launch::Main(None) };
+    let Some(folder) = requested_path(args, cwd, home, inside) else { return Launch::Main(None) };
+    if folder.is_file() {
+        return Launch::Main(Some(folder));
+    }
     match SingleRepository::find(folder.clone(), depth) {
         Some(single) => Launch::Single(single),
         None => Launch::Main(Some(folder)),
@@ -38,9 +44,16 @@ pub struct SingleRepository {
 impl SingleRepository {
     /// The folder's repositories: the one it is in, or those in it, `depth` levels down; `None` when there are none.
     pub fn find(folder: PathBuf, depth: usize) -> Option<SingleRepository> {
-        let (roots, in_repository) = match git::repository_root(&folder) {
+        // A folder inside a repository that holds repositories of its own stands for those (#111).
+        let (roots, in_repository) = match git::chosen_repository(&folder, depth) {
             Some(root) => (vec![root], true),
-            None => (git::nested_repositories(&folder, depth), false),
+            None => {
+                // Inside a repository, only the repositories of their own: its linked work trees belong to it.
+                let inside = git::repository_root(&folder).is_some();
+                let mut roots = git::nested_repositories(&folder, depth);
+                roots.retain(|r| !inside || git::is_independent_repository(r));
+                (roots, false)
+            }
         };
         (!roots.is_empty()).then_some(SingleRepository { folder, roots, in_repository })
     }
@@ -84,24 +97,18 @@ pub fn window_title(file: Option<&str>, project: Option<&str>, single: Option<&S
     parts.join(" — ")
 }
 
-/// The folder a launch asks to open in a window of its own: the first argument that is not a flag (a file stands for
-/// the folder it is in), or else the working directory. Not a working directory a plain launch starts in: the home
-/// folder (where the Run box and a new terminal start), a drive's root, or anywhere in `inside` (DiffCode's own
-/// folder; on Windows also the system's and the desktop). A restart (`--relaunch`) comes back from its arguments alone.
-pub fn requested_folder(args: &[String], cwd: Option<&Path>, home: Option<&Path>, inside: &[PathBuf]) -> Option<PathBuf> {
+/// The folder a launch asks to open in a window of its own, or the file it asks to open: the first argument that is
+/// not a flag, or else the working directory. Not a working directory a plain launch starts in: the home folder (where
+/// the Run box and a new terminal start), a drive's root, or anywhere in `inside` (DiffCode's own folder; on Windows
+/// also the system's and the desktop). A restart (`--relaunch`) comes back from its arguments alone.
+pub fn requested_path(args: &[String], cwd: Option<&Path>, home: Option<&Path>, inside: &[PathBuf]) -> Option<PathBuf> {
     if let Some(arg) = args.iter().find(|a| !a.starts_with('-')) {
         let path = PathBuf::from(arg);
         let path = clean(&match cwd {
             Some(cwd) if path.is_relative() => cwd.join(path),
             _ => path,
         });
-        return if path.is_dir() {
-            Some(path)
-        } else if path.is_file() {
-            path.parent().map(Path::to_path_buf)
-        } else {
-            None
-        };
+        return path.exists().then_some(path);
     }
     if args.iter().any(|a| a == "--relaunch") {
         return None;
@@ -181,13 +188,13 @@ mod tests {
         std::fs::create_dir_all(&desktop).unwrap();
         std::fs::write(repo.join("README.md"), "hi").unwrap();
         let inside = [own.clone(), desktop.clone()];
-        let ask = |a: &[&str], cwd: &Path| requested_folder(&args(a), Some(cwd), Some(&home), &inside);
-        // Named: as given, relative to the working directory, or the folder of a file.
+        let ask = |a: &[&str], cwd: &Path| requested_path(&args(a), Some(cwd), Some(&home), &inside);
+        // Named: as given, relative to the working directory, a file too.
         assert_eq!(ask(&[repo.to_str().unwrap()], &home), Some(repo.clone()));
         assert_eq!(ask(&["app"], &home.join("work")), Some(home.join("work").join("app")));
         assert_eq!(ask(&["."], &repo), Some(repo.clone()));
         assert_eq!(ask(&[".."], &repo.join("src")), Some(repo.clone()));
-        assert_eq!(ask(&["README.md"], &repo), Some(repo.clone()));
+        assert_eq!(ask(&["README.md"], &repo), Some(repo.join("README.md")));
         assert_eq!(ask(&["--relaunch", repo.to_str().unwrap()], &own), Some(repo.clone()));
         assert_eq!(ask(&["missing"], &home), None);
         // The folder a terminal or the file manager's address bar is in.
@@ -199,7 +206,7 @@ mod tests {
         assert_eq!(ask(&[], &desktop), None);
         assert_eq!(ask(&[], Path::new("/")), None);
         assert_eq!(ask(&["--relaunch"], &repo), None);
-        assert_eq!(requested_folder(&[], None, Some(&home), &inside), None);
+        assert_eq!(requested_path(&[], None, Some(&home), &inside), None);
     }
 
     /// A window is known by the repository its folder is in, wherever in it the launch was; a plain folder by itself.
@@ -244,6 +251,26 @@ mod tests {
         assert_eq!(both.identity(), work.as_path());
         assert_eq!(open(&empty), Launch::Main(Some(empty.clone())));
         assert_eq!(open(&home.clone()), Launch::Main(None));
+        // A file, in a repository or not, goes to the usual window, which opens it: not the repositories beside it.
+        let notes = work.join("notes.md");
+        std::fs::write(&notes, "# Notes\n").unwrap();
+        std::fs::write(app.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+        let named = |file: &Path| decide(&args(&[file.to_str().unwrap()]), Some(&home), Some(&home), &[], 3);
+        assert_eq!(named(&notes), Launch::Main(Some(notes.clone())));
+        assert_eq!(named(&app.join("src").join("main.rs")), Launch::Main(Some(app.join("src").join("main.rs"))));
+        // A folder inside a repository that holds repositories of its own opens them, as a plain folder does (#111).
+        let outer = home.join("outer");
+        let inner = outer.join("tools");
+        for repo in [&outer, &inner.join("one"), &inner.join("two")] {
+            std::fs::create_dir_all(repo).unwrap();
+            let status = std::process::Command::new(git::executable()).arg("init").arg("-q").current_dir(repo).status().unwrap();
+            assert!(status.success());
+        }
+        let Launch::Single(tools) = open(&inner) else { panic!("not a window of its own") };
+        assert!(!tools.in_repository);
+        assert_eq!(tools.roots, vec![inner.join("one"), inner.join("two")]);
+        let Launch::Single(plain) = open(&outer) else { panic!("not a window of its own") };
+        assert!(plain.in_repository && same(&plain.roots[0], &outer));
     }
 
     /// Git names a temporary folder by its real path (macOS: /private/var for /var).
