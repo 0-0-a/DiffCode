@@ -374,6 +374,14 @@ enum DebugHooks {
             if let session = store.terminals.shown(in: store.currentProject) {
                 session.view.send(txt: argument + "\r")
             }
+        case "termlink":
+            // "termlink:x,y" in window points from the top-left: what ⌘ held there shows (#106), and the address.
+            guard let session = store.terminals.shown(in: store.currentProject), let window = store.window,
+                  let height = window.contentView?.bounds.height else { break }
+            let xy = argument.split(separator: ",").compactMap { Double($0) }
+            guard xy.count == 2 else { break }
+            let url = session.view.debugShowLink(at: NSPoint(x: xy[0], y: height - xy[1]))
+            FileHandle.standardError.write(Data("termlink \(url ?? "none")\n".utf8))
         case "termhome": store.terminals.openHome()
         case "termclose":
             // As the ✕ of the tab that shows (#75).

@@ -411,6 +411,7 @@ impl Window {
         if let Some(e) = &event {
             self.st.observe(e);
         }
+        self.st.held = modifiers();
         let pixels = self.client_pixels();
         let scale = self.scale();
         let size = Size::new(pixels.0 as f32 / scale, pixels.1 as f32 / scale);
@@ -1355,11 +1356,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let repeat = (lparam.0 >> 30) & 1 == 1;
                 if let Some(key) = key_of(vk) {
                     w.frame(Some(Event::Key { key, mods: modifiers(), repeat }));
+                } else if vk == VK_CONTROL.0 as u32 && !repeat {
+                    // Ctrl alone: what is under the pointer may show itself as a link (#106).
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
                 if msg == WM_SYSKEYDOWN && vk == VK_F4.0 as u32 {
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 }
                 LRESULT(0)
+            }
+            WM_KEYUP => {
+                if wparam.0 as u32 == VK_CONTROL.0 as u32 {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_SYSKEYUP => {
                 // Alt and F10 alone would open the (absent) menu bar and swallow the next key.

@@ -533,6 +533,8 @@ struct Row {
     texts: Vec<Run>,
     /// Underlines and strikeouts: first column, columns, colour, strikeout.
     lines: Vec<(usize, usize, u32, bool)>,
+    /// Links a program marked (OSC 8): first column, columns, where it goes.
+    links: Vec<(usize, usize, String)>,
 }
 
 struct Run {
@@ -553,6 +555,20 @@ struct Screen {
     display_offset: usize,
     history: usize,
     mode: TermMode,
+    /// Each row's characters, one a cell ('\0' for a wide character's second), and whether it runs on into the
+    /// next: where web addresses are looked for (#106).
+    text: Vec<(Vec<char>, bool)>,
+}
+
+impl Screen {
+    /// The link at a cell: one a program marked, else a web address written out (#106).
+    fn link_at(&self, col: usize, row: usize) -> Option<crate::terminal_links::Link> {
+        let marked = self.rows.get(row)?.links.iter().find(|(c, w, _)| (*c..c + w).contains(&col));
+        if let Some((c, w, url)) = marked {
+            return Some(crate::terminal_links::Link { url: url.clone(), spans: vec![(row, *c, *w)] });
+        }
+        crate::terminal_links::url_at(&self.text, row, col)
+    }
 }
 
 fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usize, lines: usize) -> Screen {
@@ -560,6 +576,7 @@ fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usiz
     let content = term.renderable_content();
     let display_offset = content.display_offset;
     let mut rows: Vec<Row> = (0..lines).map(|_| Row::default()).collect();
+    let mut text: Vec<(Vec<char>, bool)> = (0..lines).map(|_| (vec![' '; columns], false)).collect();
     let cursor_point = content.cursor.point;
     let cursor_row = cursor_point.line.0 + display_offset as i32;
     let cursor = (content.cursor.shape != CursorShape::Hidden && cursor_row >= 0 && (cursor_row as usize) < lines)
@@ -575,12 +592,29 @@ fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usiz
             continue;
         }
         let flags = cell.flags;
+        let col = cell.point.column.0;
+        let (chars, wraps) = &mut text[row as usize];
+        chars[col] = if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            '\0'
+        } else if cell.c == '\0' {
+            ' '
+        } else {
+            cell.c
+        };
+        if col + 1 == columns && flags.contains(Flags::WRAPLINE) {
+            *wraps = true;
+        }
         if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             continue;
         }
         let r = &mut rows[row as usize];
-        let col = cell.point.column.0;
         let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+        if let Some(link) = cell.hyperlink() {
+            match r.links.last_mut() {
+                Some((c, w, url)) if *c + *w == col && url == link.uri() => *w += width,
+                _ => r.links.push((col, width, link.uri().to_string())),
+            }
+        }
         let mut fg = palette.resolve(cell.fg, content.colors);
         let mut bg = palette.resolve(cell.bg, content.colors);
         if flags.contains(Flags::INVERSE) {
@@ -650,7 +684,7 @@ fn read_screen(term: &crate::terminal::Session, palette: &Palette, columns: usiz
             r.texts.push(Run { column: col, text, bold, italic, colors: vec![ColorRun { range: 0..len, color }], single: !ascii });
         }
     }
-    Screen { rows, cursor, cursor_char, display_offset, history: term.grid().history_size(), mode: *term.mode() }
+    Screen { rows, cursor, cursor_char, display_offset, history: term.grid().history_size(), mode: *term.mode(), text }
 }
 
 fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect, id: SessionId, focused: bool) {
@@ -691,6 +725,13 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         (col, row, side)
     };
     let grid_point = |col: usize, row: usize| GridPoint::new(Line(row as i32 - screen.display_offset as i32), Column(col));
+    // With Ctrl held, the link under the pointer is underlined, and a click opens it (#106).
+    let link = if r.hovered && ui.held_mods().ctrl && !r.dragging {
+        let (col, row, _) = to_cell(ui.mouse());
+        screen.link_at(col, row)
+    } else {
+        None
+    };
 
     // Drawing.
     ui.painter.push_clip(body);
@@ -731,6 +772,12 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         for &(col, w, color, strike) in &data.lines {
             let ly = if strike { y + (cell.h / 2.0).round() } else { y + cell.h - 2.0 };
             ui.fill(Rect::new(x_of(col), ly, w as f32 * cell.w, 1.0), Color::hex(color));
+        }
+    }
+
+    if let Some(link) = &link {
+        for &(row, col, w) in &link.spans {
+            ui.fill(Rect::new(x_of(col), y_of(row) + cell.h - 2.0, w as f32 * cell.w, 1.0), foreground);
         }
     }
 
@@ -813,7 +860,9 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
     }
 
     // Mouse on the screen.
-    if r.hovered && !(mouse_mode && !ui.mods().shift) {
+    if r.hovered && link.is_some() {
+        ui.set_cursor(CursorIcon::Hand);
+    } else if r.hovered && !(mouse_mode && !ui.mods().shift) {
         ui.set_cursor(CursorIcon::Text);
     }
     let mods = ui.mods();
@@ -822,9 +871,16 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         app.focus_terminal_session(id);
         ui.focus(tid);
     }
+    // The link opens in the browser; the click goes no further, to a selection or the program.
+    let opens_link = r.pressed && link.is_some();
+    if let (true, Some(link)) = (opens_link, &link) {
+        app.requests.push(PlatformRequest::OpenUrl(link.url.clone()));
+    }
     let Some(s) = app.terminals.session_mut(id) else { return };
     s.scrollbar_grab = new_grab;
-    if r.pressed {
+    if opens_link {
+        s.link_pressed = true;
+    } else if r.pressed {
         let (col, row, side) = to_cell(ui.mouse());
         if report {
             if let Some(bytes) = mouse_report(screen.mode, Some(MouseButton::Left), None, true, false, col, row, mods) {
@@ -851,7 +907,7 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
             drop(term);
             s.selecting = true;
         }
-    } else if r.dragging {
+    } else if r.dragging && !s.link_pressed {
         let m = ui.mouse();
         let (col, row, side) = to_cell(m);
         if s.selecting {
@@ -884,7 +940,9 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
         }
     }
     if let Some(Event::MouseUp { button: MouseButton::Left, pos, mods }) = ui.event.clone() {
-        if s.selecting {
+        if s.link_pressed {
+            s.link_pressed = false;
+        } else if s.selecting {
             s.selecting = false;
             let mut term = s.term.lock();
             if term.selection.as_ref().is_some_and(|sel| sel.is_empty()) {

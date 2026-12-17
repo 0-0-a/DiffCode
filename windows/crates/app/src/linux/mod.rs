@@ -107,6 +107,7 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
     let dark = Rc::new(Cell::new(system_dark()));
     let ime_enabled = Rc::new(Cell::new(false));
     let im_context = gtk::IMMulticontext::new();
+    let held: Rc<Cell<Modifiers>> = Rc::default();
     let shell = Rc::new(RefCell::new(Shell {
         window: window.clone(),
         area: area.clone(),
@@ -124,6 +125,7 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
         ime_enabled: ime_enabled.clone(),
         im_context: im_context.clone(),
         cursors: HashMap::new(),
+        held: held.clone(),
     }));
 
     if let Some(p) = shell.borrow().program.window_placement() {
@@ -304,8 +306,10 @@ fn connect_input(
     {
         let queue = queue.clone();
         let target = area.clone();
+        let held = held.clone();
         area.connect_motion_notify_event(move |_, event| {
             let (x, y) = event.position();
+            held.set(modifiers(event.state()));
             queue.push(Event::MouseMove(Point::new(x as f32, y as f32)), &target);
             glib::Propagation::Proceed
         });
@@ -342,7 +346,12 @@ fn connect_input(
         let im_context = im_context.clone();
         let ime_enabled = ime_enabled.clone();
         let shift_held = shift_held.clone();
-        area.connect_key_press_event(move |_, event| {
+        let held = held.clone();
+        area.connect_key_press_event(move |area, event| {
+            if is_ctrl(event.keyval()) {
+                held.set(Modifiers { ctrl: true, ..modifiers(event.state()) });
+                area.queue_draw();
+            }
             if ime_enabled.get() && im_context.filter_keypress(event) {
                 return glib::Propagation::Stop;
             }
@@ -354,9 +363,15 @@ fn connect_input(
     }
     {
         let shift_held = shift_held.clone();
-        area.connect_key_release_event(move |_, event| {
+        let held = held.clone();
+        area.connect_key_release_event(move |area, event| {
             if is_shift(event.keyval()) {
                 shift_held.set(false);
+            }
+            // GDK gives the state before the release: Ctrl let go is Ctrl no longer held.
+            if is_ctrl(event.keyval()) {
+                held.set(Modifiers { ctrl: false, ..modifiers(event.state()) });
+                area.queue_draw();
             }
             glib::Propagation::Proceed
         });
@@ -527,6 +542,8 @@ struct Shell {
     ime_enabled: Rc<Cell<bool>>,
     im_context: gtk::IMMulticontext,
     cursors: HashMap<&'static str, gdk::Cursor>,
+    /// The modifier keys held, from the last mouse move or key: a link in the terminal shows while Ctrl is (#106).
+    held: Rc<Cell<Modifiers>>,
 }
 
 impl Shell {
@@ -544,6 +561,7 @@ impl Shell {
         if let Some(event) = &event {
             self.st.observe(event);
         }
+        self.st.held = self.held.get();
         let theme = self.program.theme(self.dark.get());
         let clicked = matches!(event, Some(Event::MouseUp { .. }));
         {
@@ -694,6 +712,10 @@ const FKEYS: [gdk::keys::Key; 12] = [
 
 fn is_shift(keyval: gdk::keys::Key) -> bool {
     matches!(keyval, gdk::keys::constants::Shift_L | gdk::keys::constants::Shift_R)
+}
+
+fn is_ctrl(keyval: gdk::keys::Key) -> bool {
+    matches!(keyval, gdk::keys::constants::Control_L | gdk::keys::constants::Control_R)
 }
 
 fn key_pressed(queue: &EventQueue, area: &gtk::DrawingArea, event: &gdk::EventKey, repeat: bool) {

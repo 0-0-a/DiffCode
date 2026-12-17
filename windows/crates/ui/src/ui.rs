@@ -120,6 +120,8 @@ pub struct UiState {
     pub mouse: Point,
     pub mouse_inside: bool,
     pub buttons: [bool; 3],
+    /// The modifier keys held, as the shell last saw them: what goes with a mouse move, which carries none.
+    pub held: Modifiers,
     /// The value a drag started from (a splitter's width), by the widget being dragged.
     pub drag_value: Option<(Id, f32)>,
     /// The text field that had the keyboard last frame, and the one this frame (set as fields draw).
@@ -153,6 +155,7 @@ impl Default for UiState {
             mouse: Point::new(-1.0, -1.0),
             mouse_inside: false,
             buttons: [false; 3],
+            held: Modifiers::NONE,
             drag_value: None,
             text_input_prev: None,
             text_input: None,
@@ -289,6 +292,15 @@ impl<'a> Ui<'a> {
             }
             Some(Event::Wheel { mods, .. }) => *mods,
             _ => Modifiers::NONE,
+        }
+    }
+
+    /// The modifier keys held now: the event's, or for a mouse move or a repaint, those the shell saw last (a link
+    /// in the terminal is underlined while Ctrl is held over it, #106).
+    pub fn held_mods(&self) -> Modifiers {
+        match &self.event {
+            Some(Event::MouseDown { .. } | Event::MouseUp { .. } | Event::Key { .. } | Event::Wheel { .. }) => self.mods(),
+            _ => self.st.held,
         }
     }
 

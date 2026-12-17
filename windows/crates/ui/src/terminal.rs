@@ -337,6 +337,8 @@ pub struct Session {
     pub grid: (usize, usize),
     /// A drag that selects is under way.
     pub selecting: bool,
+    /// The left button went down on a link, which it opened: its release is no click (#106).
+    pub link_pressed: bool,
     /// Typed in before the shell started; sent once it has.
     pub pending_input: String,
     /// An input method's composition, shown at the cursor until it is committed.
@@ -375,6 +377,7 @@ impl Session {
             has_ended: false,
             grid: (80, 24),
             selecting: false,
+            link_pressed: false,
             pending_input: String::new(),
             preedit: String::new(),
             wheel_rest: 0.0,

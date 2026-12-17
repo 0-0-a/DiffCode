@@ -279,6 +279,7 @@ final class DifTerminalView: TerminalView, @preconcurrency TerminalViewDelegate 
     private var wheelRemainder: CGFloat = 0
     private var wheelMonitor: Any?
     private var keyMonitor: Any?
+    private var linkMonitor: Any?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -297,11 +298,138 @@ final class DifTerminalView: TerminalView, @preconcurrency TerminalViewDelegate 
                 self.send(bytes)
                 return nil
             }
+            linkMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .flagsChanged, .leftMouseDown,
+                                                                      .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                self?.linkEvent(event) ?? event
+            }
         } else if window == nil {
-            for monitor in [wheelMonitor, keyMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
+            for monitor in [wheelMonitor, keyMonitor, linkMonitor].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
             wheelMonitor = nil
             keyMonitor = nil
+            linkMonitor = nil
+            showLink(nil)
         }
+    }
+
+    // MARK: Links (#106)
+
+    /// The web address under the pointer while ⌘ is held, underlined.
+    private var linkOverlay: TerminalLinkOverlay?
+    /// A ⌘-click opened a link: the rest of that click is no click.
+    private var swallowsClick = false
+
+    /// ⌘ over a web address written out in the terminal underlines it, ⌘-click opens it. One a program marked as a
+    /// link (OSC 8) is SwiftTerm's own, which does the same.
+    private func linkEvent(_ event: NSEvent) -> NSEvent? {
+        guard let window, event.window === window else { return event }
+        switch event.type {
+        case .leftMouseUp where swallowsClick:
+            swallowsClick = false
+            return nil
+        case .leftMouseDragged where swallowsClick:
+            return nil
+        case .leftMouseDown:
+            guard event.modifierFlags.contains(.command), let link = link(at: event.locationInWindow) else {
+                showLink(nil)
+                return event
+            }
+            showLink(nil)
+            if let url = URL(string: link.url) { NSWorkspace.shared.open(url) }
+            swallowsClick = true
+            return nil
+        case .mouseMoved, .flagsChanged:
+            let held = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+            showLink(held ? link(at: window.mouseLocationOutsideOfEventStream) : nil)
+            return event
+        default:
+            return event
+        }
+    }
+
+    #if DEBUG || DIF_HOOKS
+    /// What ⌘ held at a point of the window shows, for the test hooks; the address found there.
+    func debugShowLink(at windowPoint: NSPoint) -> String? {
+        let found = link(at: windowPoint)
+        showLink(found)
+        return found?.url
+    }
+    #endif
+
+    /// The size of a cell, as SwiftTerm works it out from the font.
+    private var cellSize: CGSize {
+        let ct = font as CTFont
+        let height = ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
+        return CGSize(width: font.advancement(forGlyph: font.glyph(withName: "W")).width, height: height)
+    }
+
+    /// The web address at a point of the window, if this terminal is what shows there.
+    private func link(at windowPoint: NSPoint) -> TerminalLinks.Link? {
+        guard !isHiddenOrHasHiddenAncestor, let hit = window?.contentView?.hitTest(windowPoint),
+              hit === self || hit.isDescendant(of: self) else { return nil }
+        let point = convert(windowPoint, from: nil)
+        let cell = cellSize
+        let terminal = getTerminal()
+        guard cell.width > 0, cell.height > 0, point.x >= 0, point.y <= bounds.height else { return nil }
+        let column = Int(point.x / cell.width), row = Int((bounds.height - point.y) / cell.height)
+        guard column < terminal.cols, row >= 0, row < terminal.rows,
+              terminal.getCharData(col: column, row: row)?.hasPayload != true else { return nil }
+        return TerminalLinks.url(atRow: row, column: column, in: screenRows())
+    }
+
+    /// The rows on screen as `TerminalLinks` reads them.
+    private func screenRows() -> [TerminalLinks.Row] {
+        let terminal = getTerminal()
+        let top = terminal.buffer.yDisp
+        return (0..<terminal.rows).map { row in
+            var cells: [Character] = []
+            if let line = terminal.getLine(row: row) {
+                for column in 0..<min(terminal.cols, line.count) {
+                    let data = line[column]
+                    if data.width == 0 {
+                        cells.append("\0")
+                    } else {
+                        let character = terminal.getCharacter(for: data)
+                        cells.append(character == "\0" ? " " : character)
+                    }
+                }
+            }
+            while cells.count < terminal.cols { cells.append(" ") }
+            // A row that reaches the right edge runs on when SwiftTerm joins it to the next without a line break,
+            // as it does the rows of one line it wrapped.
+            var wraps = false
+            if row + 1 < terminal.rows, let last = cells.last, last != " " {
+                let joined = terminal.getText(start: Position(col: terminal.cols - 1, row: top + row),
+                                              end: Position(col: 1, row: top + row + 1))
+                wraps = !joined.contains("\n")
+            }
+            return TerminalLinks.Row(cells: cells, wraps: wraps)
+        }
+    }
+
+    private func showLink(_ link: TerminalLinks.Link?) {
+        guard let link else {
+            if let overlay = linkOverlay {
+                overlay.removeFromSuperview()
+                linkOverlay = nil
+                NSCursor.iBeam.set()
+            }
+            return
+        }
+        let cell = cellSize
+        let rects = link.spans.map { span in
+            NSRect(x: CGFloat(span.column) * cell.width, y: bounds.height - CGFloat(span.row + 1) * cell.height,
+                   width: CGFloat(span.count) * cell.width, height: cell.height)
+        }
+        let overlay = linkOverlay ?? TerminalLinkOverlay(frame: bounds)
+        if linkOverlay == nil {
+            overlay.autoresizingMask = [.width, .height]
+            addSubview(overlay)
+            linkOverlay = overlay
+        }
+        overlay.frame = bounds
+        overlay.color = nativeForegroundColor
+        overlay.rects = rects
+        NSCursor.pointingHand.set()
     }
 
     /// An arrow key, Home or End with ⇧, ⌥ or ⌃, as xterm sends it (`ESC [1;<modifiers><key>`): how a program tells
@@ -1154,5 +1282,29 @@ final class TerminalManager {
     func applyFont(size: Double, family: String?) {
         let font = TerminalSession.font(size: size, family: family)
         for session in sessions { session.view.font = font }
+    }
+}
+
+/// The line under a web address in the terminal while ⌘ is held over it (#106), and the pointing hand there. Clicks
+/// go through to the terminal.
+final class TerminalLinkOverlay: NSView {
+    var color: NSColor = .textColor
+    var rects: [NSRect] = [] {
+        didSet {
+            guard rects != oldValue else { return }
+            needsDisplay = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        for rect in rects { NSRect(x: rect.minX, y: rect.minY + 1, width: rect.width, height: 1).fill() }
+    }
+
+    override func resetCursorRects() {
+        for rect in rects { addCursorRect(rect, cursor: .pointingHand) }
     }
 }

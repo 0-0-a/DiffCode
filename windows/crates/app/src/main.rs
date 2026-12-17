@@ -124,7 +124,7 @@ fn main() {
     eprintln!("usage: DiffCode --gallery out.png [--dark] [--mouse x,y]");
     eprintln!("       DiffCode --math out.png [--dark]");
     eprintln!("       DiffCode --mermaid out.png [--file diagram.mmd] [--only name-prefix] [--width points] [--dark]");
-    eprintln!("       DiffCode --app out.png --project <repo>... [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--zh] [--dark]");
+    eprintln!("       DiffCode --app out.png --project <repo>... [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--ctrlmouse x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--zh] [--dark]");
     eprintln!("       DiffCode --diff out.png --root <repo> --path <file> [--commit <hash>] [--unified] [--edit] [--ticks] [--revert] [--wrap] [--fold context] [--blame] [--size WxH] [--line n] [--keys down,shift-end,...] [--drag x,y:x,y] [--click x,y] [--mouse x,y] [--toggle-wrap-at frame] [--resize WxH] [--timing] [--dark]");
 }
 
@@ -933,7 +933,7 @@ fn render_app(args: &[String], out: &str, dark: bool) {
     // or put the keyboard where the keys go next; `--wait ms` lets work in the background (a fetch) finish.
     let steps: Vec<(String, String)> = args
         .windows(2)
-        .filter(|w| matches!(w[0].as_str(), "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait"))
+        .filter(|w| matches!(w[0].as_str(), "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait" | "--ctrlmouse"))
         .map(|w| (w[0].clone(), w[1].clone()))
         .collect();
     for (kind, value) in steps {
@@ -983,6 +983,13 @@ fn render_app(args: &[String], out: &str, dark: bool) {
                 };
                 run(&mut app, &mut st, Some(Event::Key { key, mods, repeat: false }), false);
                 settle(&mut app, &mut st, &mut run, wait);
+            }
+            // `--ctrlmouse x,y`: the pointer there with Ctrl held, as over a link in the terminal (#106).
+            "--ctrlmouse" => {
+                let Some(pos) = point(value) else { continue };
+                st.held = Modifiers::CTRL;
+                run(&mut app, &mut st, Some(Event::MouseMove(pos)), false);
+                settle(&mut app, &mut st, &mut run, 300);
             }
             "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" => {
                 let Some(pos) = point(value) else { continue };

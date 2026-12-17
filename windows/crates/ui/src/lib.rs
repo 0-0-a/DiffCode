@@ -19,6 +19,7 @@ pub mod platform;
 pub mod project_icon;
 pub mod svg;
 pub mod terminal;
+pub mod terminal_links;
 pub mod text_field;
 pub mod theme;
 pub mod theme_file;
