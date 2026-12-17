@@ -3247,7 +3247,8 @@ mod tests {
         }
         let shown = |app: &App| app.viewer.request.as_ref().map(|r| (r.root.clone(), r.path.clone()));
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        // As a file manager hands paths over: on Windows without the `\\?\` that `canonicalize` puts in front.
+        let base = PathBuf::from(dir.path().canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
         let downloads = base.join("Downloads");
         let shop = base.join("shop");
         for root in [downloads.join("capture"), downloads.join("notch"), shop.clone()] {
