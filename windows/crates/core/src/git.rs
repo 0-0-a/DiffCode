@@ -1896,9 +1896,9 @@ worktree /w/gone\nHEAD 4d15\ndetached\nprunable gitdir file points to non-existe
         git(&library, &["commit", "-q", "-m", "Library"]);
         let app = base.join("app");
         git(&app, &["init", "-q", "-b", "main"]);
-        let source = library.to_string_lossy().replace('\\', "/");
-        git(&app, &["submodule", "add", "-q", &source, "libs/x"]);
-        git(&app, &["submodule", "add", "-q", &source, "libs/y"]);
+        // Relative to the repository, which has no remote: a full path on Windows is `\\?\C:\…`, which git cannot clone.
+        git(&app, &["submodule", "add", "-q", "../library", "libs/x"]);
+        git(&app, &["submodule", "add", "-q", "../library", "libs/y"]);
         git(&app, &["commit", "-q", "-m", "Submodules"]);
         // One left out of the work tree: its folder stays, empty.
         git(&app, &["submodule", "deinit", "-q", "-f", "libs/y"]);
