@@ -374,9 +374,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window
     }
 
-    /// Whether a toolbar would take the clicks meant for our headers under it. macOS 26.0 puts a glass layer in the
-    /// toolbar that does (#79; Apple's FB18201935, gone in later versions): there the window has no toolbar, and the
-    /// headers follow the plain title bar's height.
+    /// Whether a toolbar would take the clicks meant for our headers under it. macOS 26 puts a glass layer in the
+    /// toolbar that does (Apple's FB18201935; #79 on 26.0, #107 on 26.1): there the window has no toolbar, and the
+    /// headers follow the plain title bar's height. macOS 27 keeps the toolbar.
     private static var toolbarTakesClicks: Bool {
         #if DEBUG || DIF_HOOKS
         if ProcessInfo.processInfo.environment["DIF_NO_TOOLBAR"] != nil { return true }
@@ -385,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     nonisolated static func toolbarTakesClicks(on version: OperatingSystemVersion) -> Bool {
-        version.majorVersion == 26 && version.minorVersion == 0
+        version.majorVersion == 26
     }
 
     /// Opens a folder's repositories in a window of their own, or brings forward the window that has them (#27). A
