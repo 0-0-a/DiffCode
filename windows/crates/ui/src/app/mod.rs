@@ -59,7 +59,7 @@ use crate::core::lf;
 use crate::core::markdown::SpanKind;
 use crate::geom::Point;
 use crate::markdown::MarkdownMode;
-use crate::platform::{Platform, Program};
+use crate::platform::{Platform, Program, WindowPlace};
 use crate::theme::Theme;
 use crate::ui::{Id, Ui};
 
@@ -2896,12 +2896,12 @@ impl Program for App {
         allowed
     }
 
-    fn window_placement(&self) -> Option<(i32, i32, i32, i32, bool)> {
+    fn window_placement(&self) -> Option<WindowPlace> {
         // A window of one folder opens where the system puts new windows, not over the main one.
         if self.single.is_some() { None } else { self.settings.window }
     }
 
-    fn save_window_placement(&mut self, placement: (i32, i32, i32, i32, bool)) {
+    fn save_window_placement(&mut self, placement: WindowPlace) {
         if self.single.is_some() {
             return;
         }

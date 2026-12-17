@@ -19,7 +19,7 @@ use std::sync::Arc;
 use diffcode_ui::geom::{Point, Size};
 use diffcode_ui::input::{Event, Key, Modifiers, MouseButton};
 use diffcode_ui::paint::CursorIcon;
-use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Platform, Program, Thumbnailer, Waker, WindowCommand};
+use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Platform, Program, Thumbnailer, Waker, WindowCommand, WindowPlace};
 use diffcode_ui::text_field::Clipboard;
 use diffcode_ui::ui::{Id, Ui, UiState};
 
@@ -126,10 +126,10 @@ pub fn run(program: Box<dyn Program>, instance: Option<instance::Instance>) {
         cursors: HashMap::new(),
     }));
 
-    if let Some((x, y, w, h, maximized)) = shell.borrow().program.window_placement() {
-        window.move_(x, y);
-        window.resize(w.max(720), h.max(480));
-        if maximized {
+    if let Some(p) = shell.borrow().program.window_placement() {
+        window.move_(p.x, p.y);
+        window.resize(p.width.max(720), p.height.max(480));
+        if p.maximized {
             window.maximize();
         }
     } else {
@@ -597,8 +597,9 @@ impl Shell {
         }
         let (x, y) = self.window.position();
         let (w, h) = self.window.size();
-        self.program
-            .save_window_placement((x, y, w, h, self.window.is_maximized()));
+        // GTK sizes windows in its own units, which follow each monitor's scale: no DPI to keep.
+        let maximized = self.window.is_maximized();
+        self.program.save_window_placement(WindowPlace { x, y, width: w, height: h, maximized, dpi: 0 });
         self.closing = true;
         true
     }

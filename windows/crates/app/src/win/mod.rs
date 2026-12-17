@@ -19,7 +19,7 @@ use std::time::Instant;
 use diffcode_ui::geom::{Point, Rect, Size};
 use diffcode_ui::input::{Event, Key, Modifiers, MouseButton};
 use diffcode_ui::paint::CursorIcon;
-use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Platform, Program, Thumbnailer, Waker, WindowCommand};
+use diffcode_ui::platform::{FileKind, HttpBytes, HttpGet, Platform, Program, Thumbnailer, Waker, WindowCommand, WindowPlace};
 use diffcode_ui::text_field::Clipboard;
 use diffcode_ui::ui::{maximize_button_id, window_drag_id, Ui, UiState};
 use render::{DxBackend, DxPainter};
@@ -27,8 +27,8 @@ use windows::core::{implement, w, Interface, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient, ValidateRect, HBITMAP, HPALETTE, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromRect, MonitorFromWindow, ScreenToClient, ValidateRect,
+    HBITMAP, HMONITOR, HPALETTE, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Graphics::Imaging::{
     IWICBitmapFrameDecode, IWICBitmapSource, IWICImagingFactory, CLSID_WICImagingFactory, GUID_ContainerFormatPng,
@@ -294,15 +294,14 @@ pub fn run(program: Box<dyn Program>) {
             let _ = SetPropW(hwnd, KEY_PROPERTY, Some(HANDLE(key as usize as *mut _)));
         }
         let mut show = SW_SHOWDEFAULT;
-        if let Some((x, y, w, h, maximized)) = placement.filter(|p| p.2 > 0 && p.3 > 0) {
-            // SetWindowPlacement keeps a window whose monitor is gone on one that is still there.
+        if let Some(place) = placement.filter(|p| p.width > 0 && p.height > 0) {
             let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
             if GetWindowPlacement(hwnd, &mut wp).is_ok() {
-                wp.rcNormalPosition = RECT { left: x, top: y, right: x + w, bottom: y + h };
+                wp.rcNormalPosition = fit_on_monitor(&place);
                 wp.showCmd = SW_HIDE.0 as u32;
                 let _ = SetWindowPlacement(hwnd, &wp);
             }
-            show = if maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL };
+            show = if place.maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL };
         }
         // Files dragged in light up where they would land; WS_EX_ACCEPTFILES stays as the fallback.
         let target: IDropTarget = DropTarget { hwnd, accepts: Cell::new(false) }.into();
@@ -319,6 +318,48 @@ pub fn run(program: Box<dyn Program>) {
         }
         drop(Box::from_raw(raw));
     }
+}
+
+/// Where a window saved at `place` opens (#103): there, at the size it had in points if its monitor's scale is not
+/// the one it was saved at, and on the nearest monitor if its own is gone. In workspace coordinates, as
+/// WINDOWPLACEMENT keeps them.
+unsafe fn fit_on_monitor(place: &WindowPlace) -> RECT {
+    let saved = RECT { left: place.x, top: place.y, right: place.x + place.width, bottom: place.y + place.height };
+    let screen = on_screen(saved);
+    let shown = !MonitorFromRect(&screen, MONITOR_DEFAULTTONULL).is_invalid();
+    let monitor = MonitorFromRect(&screen, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+        return saved;
+    }
+    let (dx, dy) = workspace_origin();
+    let work = info.rcWork;
+    let (x, y, w, h) = place.fitted((work.left - dx, work.top - dy, work.right - dx, work.bottom - dy), monitor_dpi(monitor), shown);
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
+
+/// A rectangle in workspace coordinates (WINDOWPLACEMENT's) on the screen.
+unsafe fn on_screen(r: RECT) -> RECT {
+    let (dx, dy) = workspace_origin();
+    RECT { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
+}
+
+/// Where workspace coordinates start on the screen: the top left of the primary monitor's work area, away from its
+/// corner when the taskbar is along its top or left.
+unsafe fn workspace_origin() -> (i32, i32) {
+    let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if GetMonitorInfoW(primary, &mut info).as_bool() {
+        (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top)
+    } else {
+        (0, 0)
+    }
+}
+
+/// A monitor's DPI as its scale setting makes it (96 at 100 %), 0 when Windows does not say.
+fn monitor_dpi(monitor: HMONITOR) -> u32 {
+    let (mut x, mut y) = (0, 0);
+    if unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }.is_ok() { x } else { 0 }
 }
 
 struct Window {
@@ -1422,7 +1463,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if GetWindowPlacement(hwnd, &mut wp).is_ok() {
                     let r = wp.rcNormalPosition;
                     let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0 && wp.showCmd == SW_SHOWMINIMIZED.0 as u32;
-                    w.program.save_window_placement((r.left, r.top, r.right - r.left, r.bottom - r.top, maximized));
+                    let dpi = monitor_dpi(MonitorFromRect(&on_screen(r), MONITOR_DEFAULTTONEAREST));
+                    let (x, y, width, height) = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+                    w.program.save_window_placement(WindowPlace { x, y, width, height, maximized, dpi });
                 }
                 if let Some(p) = w.painter.as_mut() {
                     p.release();

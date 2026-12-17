@@ -53,6 +53,40 @@ pub trait PdfDocument {
 pub const A4: crate::geom::Size = crate::geom::Size { w: 793.7, h: 1122.5 };
 pub const LETTER: crate::geom::Size = crate::geom::Size { w: 816.0, h: 1056.0 };
 
+/// Where a window was when it closed: its normal (not maximised) place in pixels, whether it was maximised, and the
+/// DPI of the monitor that place was on, 0 when not known (saved by an older version, or on a system that sizes
+/// windows in its own units).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub maximized: bool,
+    pub dpi: u32,
+}
+
+impl WindowPlace {
+    /// The place (x, y, width, height) to open at on the monitor whose work area is `work` (left, top, right,
+    /// bottom) and whose DPI is `dpi` (#103). Saved at another DPI, the window keeps its size in points rather than
+    /// in pixels, so one sized on a 1080p screen is not half as big on a 200 % one; with its monitor gone
+    /// (`on_screen` false) it opens in the middle of this one. Moved either way, it fits the work area.
+    pub fn fitted(&self, work: (i32, i32, i32, i32), dpi: u32, on_screen: bool) -> (i32, i32, i32, i32) {
+        let rescale = self.dpi > 0 && dpi > 0 && self.dpi != dpi;
+        if !rescale && on_screen {
+            return (self.x, self.y, self.width, self.height);
+        }
+        let scale = |n: i32| if rescale { (n as f64 * dpi as f64 / self.dpi as f64).round() as i32 } else { n };
+        let (left, top, right, bottom) = work;
+        let w = scale(self.width).min(right - left).max(1);
+        let h = scale(self.height).min(bottom - top).max(1);
+        if !on_screen {
+            return (left + (right - left - w) / 2, top + (bottom - top - h) / 2, w, h);
+        }
+        (self.x.min(right - w).max(left), self.y.min(bottom - h).max(top), w, h)
+    }
+}
+
 /// The files a file dialog offers, as its filter shows them: "DiffCode theme (*.json)".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileKind {
@@ -177,16 +211,56 @@ pub trait Program {
         let _ = platform;
         true
     }
-    /// Where the window was last time: x, y, width, height in pixels, and whether it was maximised.
-    fn window_placement(&self) -> Option<(i32, i32, i32, i32, bool)> {
+    /// Where the window was last time.
+    fn window_placement(&self) -> Option<WindowPlace> {
         None
     }
     /// The window is closing at this place; it opens there next time.
-    fn save_window_placement(&mut self, placement: (i32, i32, i32, i32, bool)) {
+    fn save_window_placement(&mut self, placement: WindowPlace) {
         let _ = placement;
     }
     /// Another DiffCode, started with these folders, handed them to this window: add them as projects (#27).
     fn open_folders(&mut self, folders: Vec<PathBuf>) {
         let _ = folders;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowPlace;
+
+    fn place(x: i32, y: i32, width: i32, height: i32, dpi: u32) -> WindowPlace {
+        WindowPlace { x, y, width, height, maximized: false, dpi }
+    }
+
+    /// A window opens where it was while its monitor and that monitor's scale stay the same.
+    #[test]
+    fn a_window_opens_where_it_was() {
+        let work = (0, 0, 1920, 1040);
+        assert_eq!(place(100, 80, 1280, 820, 96).fitted(work, 96, true), (100, 80, 1280, 820));
+        // Saved by an older version, its DPI unknown: as it was.
+        assert_eq!(place(100, 80, 1280, 820, 0).fitted(work, 192, true), (100, 80, 1280, 820));
+        // Partly off the work area, as the user left it.
+        assert_eq!(place(-40, 900, 1280, 820, 96).fitted(work, 96, true), (-40, 900, 1280, 820));
+    }
+
+    /// Sized on a 1080p screen at 100 % and opened on a 3200 × 2000 one at 200 % (#103): twice the pixels, the
+    /// same size to the eye; and back again.
+    #[test]
+    fn a_window_keeps_its_size_on_a_screen_of_another_scale() {
+        let laptop = (0, 0, 3200, 1920);
+        assert_eq!(place(1920 + 100, 80, 1280, 820, 96).fitted(laptop, 192, false), (320, 140, 2560, 1640));
+        let monitor = (0, 0, 1920, 1040);
+        assert_eq!(place(320, 140, 2560, 1640, 192).fitted(monitor, 96, false), (320, 110, 1280, 820));
+        // The same monitor, its scale changed: the corner stays, the window kept on the work area.
+        assert_eq!(place(100, 80, 1280, 820, 96).fitted(monitor, 144, true), (0, 0, 1920, 1040));
+        assert_eq!(place(1000, 300, 800, 500, 96).fitted(monitor, 120, true), (920, 300, 1000, 625));
+    }
+
+    /// A window whose monitor is gone opens in the middle of the one left, no bigger than its work area.
+    #[test]
+    fn a_window_off_every_screen_comes_back_to_the_middle() {
+        assert_eq!(place(2500, 100, 1000, 700, 96).fitted((0, 0, 1920, 1040), 96, false), (460, 170, 1000, 700));
+        assert_eq!(place(2500, 100, 2400, 1400, 96).fitted((0, 0, 1920, 1040), 96, false), (0, 0, 1920, 1040));
     }
 }

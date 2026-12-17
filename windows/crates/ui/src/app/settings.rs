@@ -8,6 +8,7 @@ use crate::core::external_editor::{self, ExternalEditor};
 use crate::core::lang::l;
 use crate::layout::{Preset, SizeKey, Sizes};
 use crate::markdown::MarkdownMode;
+use crate::platform::WindowPlace;
 
 pub const UI_FONT_RANGE: (f32, f32) = (11.0, 17.0);
 pub const CODE_FONT_RANGE: (f32, f32) = (9.0, 24.0);
@@ -244,8 +245,8 @@ pub struct Settings {
     pub project_tabs: bool,
     /// What stands for a commit's author in the Log and the Git graph (#82).
     pub author_avatars: AuthorAvatars,
-    /// The window's place: x, y, width, height in pixels, and whether maximised.
-    pub window: Option<(i32, i32, i32, i32, bool)>,
+    /// The window's place when it last closed.
+    pub window: Option<WindowPlace>,
     pub recent_actions: Vec<String>,
     /// The user's own shortcuts (#74): a command and its keys ("Ctrl+Shift+K"), empty for none. Those not here are the
     /// defaults.
@@ -543,10 +544,13 @@ impl Settings {
         s.selected_project = map.get("selectedProject").map(PathBuf::from);
         if let Some(v) = map.get("window") {
             let parts: Vec<&str> = v.split(',').collect();
-            if parts.len() == 5 {
+            // x, y, width, height, maximised and, since #103, the DPI of the monitor it was on.
+            if parts.len() == 5 || parts.len() == 6 {
                 let n = |i: usize| parts[i].trim().parse::<i32>().ok();
-                if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
-                    s.window = Some((x, y, w, h, parts[4].trim() == "1"));
+                if let (Some(x), Some(y), Some(width), Some(height)) = (n(0), n(1), n(2), n(3)) {
+                    let maximized = parts[4].trim() == "1";
+                    let dpi = parts.get(5).and_then(|d| d.trim().parse().ok()).unwrap_or(0);
+                    s.window = Some(WindowPlace { x, y, width, height, maximized, dpi });
                 }
             }
         }
@@ -657,8 +661,9 @@ impl Settings {
         if let Some(p) = &self.selected_project {
             put("selectedProject", p.display().to_string());
         }
-        if let Some((x, y, w, h, max)) = self.window {
-            put("window", format!("{x},{y},{w},{h},{}", if max { 1 } else { 0 }));
+        if let Some(p) = self.window {
+            let (x, y, w, h, max) = (p.x, p.y, p.width, p.height, if p.maximized { 1 } else { 0 });
+            put("window", if p.dpi > 0 { format!("{x},{y},{w},{h},{max},{}", p.dpi) } else { format!("{x},{y},{w},{h},{max}") });
         }
         for p in &self.projects {
             put("project", p.display().to_string());
@@ -786,7 +791,7 @@ mod tests {
         s.ui_font_size = 15.0;
         s.projects = vec![PathBuf::from("C:\\work\\a"), PathBuf::from("D:\\b c")];
         s.selected_project = Some(PathBuf::from("D:\\b c"));
-        s.window = Some((10, 20, 1200, 800, true));
+        s.window = Some(WindowPlace { x: 10, y: 20, width: 1200, height: 800, maximized: true, dpi: 144 });
         s.check_updates = false;
         s.log_details_height = Some(480.0);
         s.log_message_height = Some(96.0);
@@ -864,7 +869,7 @@ mod tests {
         repo.selected_project = Some(PathBuf::from("D:\\work\\app"));
         repo.collapsed = vec![PathBuf::from("D:\\work\\app")];
         repo.groups = vec![PathBuf::from("D:\\work")];
-        repo.window = Some((50, 60, 900, 700, true));
+        repo.window = Some(WindowPlace { x: 50, y: 60, width: 900, height: 700, maximized: true, dpi: 96 });
         repo.light_scheme = "dracula".into();
         repo.save();
         let t = Settings::load(&file);
@@ -872,7 +877,7 @@ mod tests {
         assert_eq!(t.selected_project, Some(PathBuf::from("C:\\a")));
         assert!(t.collapsed.is_empty());
         assert!(t.groups.is_empty());
-        assert_eq!(t.window, Some((1, 2, 800, 600, false)));
+        assert_eq!(t.window, Some(WindowPlace { x: 1, y: 2, width: 800, height: 600, maximized: false, dpi: 0 }));
         assert_eq!(t.light_scheme, "dracula");
     }
 
