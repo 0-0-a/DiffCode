@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>DiffCode 0.39.0</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 12px 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd, code { font: 12px ui-monospace, Menlo, monospace; }
+  hr { border: none; border-top: 1px solid rgba(128, 128, 128, 0.35); margin: 14px 0; }
+</style>
+</head>
+<body>
+<h2>DiffCode 0.39.0</h2>
+
+<h3>新功能</h3>
+<ul>
+  <li><b>在仓库的右键菜单里新建、删除 worktree。</b>「新建 worktree…」输入分支和位置，位置默认和项目并列、以分支命名；「删除 worktree」删除文件夹、保留分支，有没提交的改动时才先确认。</li>
+  <li><b>文件树里的文件可以用你选的应用打开。</b>设置 › Git 与工具 ›「双击文件树里的文件」选一个应用，双击就用它打开；默认照旧在 DiffCode 里查看。</li>
+  <li><b>终端里 <kbd>⌘</kbd> 点击网址就能打开。</b>按住 <kbd>⌘</kbd> 时网址和 OSC 8 链接带下划线，折到下一行的长网址也算一个。</li>
+  <li><b>可以设置添加文件夹时往下找几级仓库。</b>设置 › 通用 ›「添加文件夹时往下找」，1–8 级，默认 2 级，和原来一样。</li>
+  <li><b>「历史」的提交详情可以只看信息或只看文件。</b>详情顶部的「全部 / 信息 / 文件」切换，会记住所选。</li>
+</ul>
+
+<hr>
+
+<h3>New</h3>
+<ul>
+  <li><b>Make and remove worktrees from a repository's menu.</b> New Worktree… asks for a branch and a folder, by default beside the project and named after the branch; Remove Worktree deletes the folder and keeps the branch, asking first only when there are changes there.</li>
+  <li><b>Open the file tree's files in an app of your choice.</b> Settings › Git &amp; Tools › Double-click in file tree; unset, a double-click shows the file in DiffCode as before.</li>
+  <li><b><kbd>⌘</kbd>-click a web address in the terminal to open it.</b> Holding <kbd>⌘</kbd> underlines addresses and OSC 8 links, a long one wrapped onto the next row included.</li>
+  <li><b>Choose how deep an added folder is searched for repositories.</b> Settings › General › Search added folders, 1 to 8 levels; 2, as before, unless changed.</li>
+  <li><b>Show only the message, or only the files, in the Log's details.</b> An All / Message / Files switch at the top of the details, remembered.</li>
+</ul>
+</body>
+</html>
