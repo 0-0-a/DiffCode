@@ -853,7 +853,7 @@ private struct ProjectRow: View {
         .help(collapsed && changes > project.changedFiles.count
               ? project.url.displayPath + "\n" + L("\(changes - project.changedFiles.count) changes folded away under it",
                                                     "折叠起来的项目里有 \(changes - project.changedFiles.count) 处改动")
-              : (project.worktreeOf != nil ? L("Work tree", "工作树") + " · " + project.url.displayPath : project.url.displayPath))
+              : (project.worktreeOf != nil ? L("Worktree", "Worktree") + " · " + project.url.displayPath : project.url.displayPath))
         .contextMenu {
             if AppEnvironment.canOpenEditors && !project.isRemote {
                 Button(store.openProjectInEditorTitle) { store.openProjectInEditor(project) }
@@ -866,6 +866,14 @@ private struct ProjectRow: View {
                 NSPasteboard.general.setString(project.url.displayPath, forType: .string)
             }
             Button(L("Refresh", "刷新")) { store.refreshAndDiscover(project) }
+            // Worktrees of a repository on this Mac (#104).
+            if !project.isRemote && !project.needsAccess {
+                Divider()
+                Button(L("New Worktree…", "新建 worktree…")) { store.newWorktree(from: project) }
+                if project.worktreeOf != nil {
+                    Button(L("Remove Worktree", "删除 worktree"), role: .destructive) { store.removeWorktree(project) }
+                }
+            }
             Divider()
             if hasChildren {
                 Button(collapsed ? L("Expand", "展开") : L("Collapse", "折叠")) { store.toggleCollapsed(project) }

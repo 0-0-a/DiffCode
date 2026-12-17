@@ -44,6 +44,19 @@ pub struct DialogInput {
     pub label: Option<String>,
     /// Why the text cannot be used yet, shown under the field; None when it can.
     pub problem: Box<dyn Fn(&str) -> Option<String>>,
+    /// The second line made from the first, as long as it was not typed in itself (a worktree's folder from its
+    /// branch, #104).
+    pub follows: Option<Box<dyn Fn(&str) -> String>>,
+    /// What `follows` last put in the field: anything else there was typed or picked.
+    pub followed: String,
+    /// A Choose… button by the field, which picks the folder the path's last part goes in; the picker's title.
+    pub pick_parent: Option<String>,
+}
+
+impl DialogInput {
+    fn new(placeholder: String, field: TextField, label: Option<String>, problem: Box<dyn Fn(&str) -> Option<String>>) -> Self {
+        DialogInput { placeholder, field, label, problem, follows: None, followed: String::new(), pick_parent: None }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -172,7 +185,7 @@ impl DialogRequest {
     pub fn with_input(mut self, placeholder: impl Into<String>, text: &str, problem: impl Fn(&str) -> Option<String> + 'static) -> Self {
         let mut field = TextField::with_text(text);
         field.select_all();
-        self.input = Some(DialogInput { placeholder: placeholder.into(), field, label: None, problem: Box::new(problem) });
+        self.input = Some(DialogInput::new(placeholder.into(), field, None, Box::new(problem)));
         self
     }
 
@@ -187,10 +200,19 @@ impl DialogRequest {
         let make = |(label, placeholder, text): (&str, &str, &str), problem: Box<dyn Fn(&str) -> Option<String>>| {
             let mut field = TextField::with_text(text);
             field.select_all();
-            DialogInput { placeholder: placeholder.to_string(), field, label: Some(label.to_string()), problem }
+            DialogInput::new(placeholder.to_string(), field, Some(label.to_string()), problem)
         };
         self.input = Some(make(first, Box::new(first_problem)));
         self.second_input = Some(make(second, Box::new(second_problem)));
+        self
+    }
+
+    /// The second line follows the first until typed in (#104), and has a Choose… button for the folder it goes in.
+    pub fn second_follows(mut self, follows: impl Fn(&str) -> String + 'static, pick_parent: impl Into<String>) -> Self {
+        if let Some(input) = self.second_input.as_mut() {
+            input.follows = Some(Box::new(follows));
+            input.pick_parent = Some(pick_parent.into());
+        }
         self
     }
 

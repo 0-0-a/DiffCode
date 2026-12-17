@@ -571,7 +571,7 @@ fn project_row(
     let remote = crate::core::ssh::location(&p.url).map(|at| at.target.label());
     let mut path = crate::core::ssh::display(&p.url);
     if worktree {
-        path = format!("{} · {path}", l("Work tree", "工作树"));
+        path = format!("{} · {path}", l("Worktree", "Worktree"));
     }
     let error = p.error_message.clone();
     let count = p.changed_files().len() + hidden;
@@ -776,6 +776,14 @@ pub(super) fn project_menu(app: &mut App, id: ProjectId, at: Point, has_children
     }
     items.push(MenuItem::new(l("Copy Path", "复制路径"), move |app| app.copy_text(path)));
     items.push(MenuItem::new(l("Refresh", "刷新"), move |app| app.refresh_and_discover(id)));
+    // Worktrees of a repository here (#104).
+    if !remote {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::new(l("New Worktree…", "新建 worktree…"), move |app| app.new_worktree(id)));
+        if app.project(id).is_some_and(|p| p.worktree_of.is_some()) {
+            items.push(MenuItem::new(l("Remove Worktree", "删除 worktree"), move |app| app.remove_worktree(id)));
+        }
+    }
     items.push(MenuItem::separator());
     if has_children {
         let title = if collapsed { l("Expand", "展开") } else { l("Collapse", "折叠") };

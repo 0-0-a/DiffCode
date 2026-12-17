@@ -1195,6 +1195,12 @@ enum DebugHooks {
         case "quicktype": store.quickOpen.query = argument
         case "quickpick": store.quickOpen.activate(Int(argument))
         // Dialogs
+        case "newworktree":
+            // New Worktree… from the selected repository's menu (#104).
+            if let project = store.currentProject { store.newWorktree(from: project) }
+        case "removeworktree":
+            // "removeworktree:<folder name>": Remove Worktree from that worktree's menu (#104).
+            if let project = store.projects.first(where: { $0.url.lastPathComponent == argument }) { store.removeWorktree(project) }
         case "dialogok": store.answerDialog(confirmed: true)
         case "dialogcancel": store.answerDialog(confirmed: false)
         case "dialogsubmit": store.answerDialog(confirmed: true, text: argument)

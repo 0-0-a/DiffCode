@@ -8,6 +8,8 @@ struct DialogView: View {
     @State private var focus = ListFocus()
     @State private var text = ""
     @State private var secondText = ""
+    /// The second line was typed in or picked: it no longer follows the first.
+    @State private var secondEdited = false
     @FocusState private var focusedField: Field?
 
     private enum Field { case first, second }
@@ -114,6 +116,12 @@ struct DialogView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .onAppear { secondText = input.text }
+                    .onChange(of: text) { _, first in
+                        if let follows = input.follows, !secondEdited { secondText = follows(first.trimmingCharacters(in: .whitespaces)) }
+                    }
+                    .onChange(of: secondText) { _, second in
+                        if let follows = input.follows, second != follows(text.trimmingCharacters(in: .whitespaces)) { secondEdited = true }
+                    }
             }
 
             if let option = request.option {
@@ -198,23 +206,45 @@ extension DialogView {
                     .font(.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.difText2)
             }
-            TextField(input.placeholder, text: text)
-                .textFieldStyle(.plain)
-                .font(.ui(size: 13))
-                .padding(.horizontal, 10)
-                .frame(height: UI.s(30))
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.difChip))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(problem != nil ? Color.difRemoved.opacity(0.8) : Color.difAccent.opacity(focusedField == which ? 0.7 : 0),
-                                  lineWidth: 1.5))
-                .focused($focusedField, equals: which)
-                .onSubmit { submit(from: which) }
-                .onExitCommand { store.answerDialog(confirmed: false) }
+            HStack(spacing: 8) {
+                TextField(input.placeholder, text: text)
+                    .textFieldStyle(.plain)
+                    .font(.ui(size: 13))
+                    .padding(.horizontal, 10)
+                    .frame(height: UI.s(30))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.difChip))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(problem != nil ? Color.difRemoved.opacity(0.8) : Color.difAccent.opacity(focusedField == which ? 0.7 : 0),
+                                      lineWidth: 1.5))
+                    .focused($focusedField, equals: which)
+                    .onSubmit { submit(from: which) }
+                    .onExitCommand { store.answerDialog(confirmed: false) }
+                if let message = input.pickParent {
+                    DialogButton(title: L("Choose…", "选择…"), keys: "", style: .plain) { pickParent(message, text: text) }
+                }
+            }
             Text(problem ?? " ")
                 .font(.ui(size: 11))
                 .foregroundStyle(Color.difRemoved)
                 .lineLimit(1)
         }
+    }
+
+    /// The folder a path's last part goes in, picked in a panel: the path becomes that folder and the same last part.
+    private func pickParent(_ message: String, text: Binding<String>) {
+        let current = URL(fileURLWithPath: (text.wrappedValue as NSString).expandingTildeInPath)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = message
+        panel.prompt = L("Choose", "选择")
+        if !text.wrappedValue.isEmpty { panel.directoryURL = current.deletingLastPathComponent() }
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let leaf = text.wrappedValue.isEmpty ? "" : current.lastPathComponent
+        text.wrappedValue = leaf.isEmpty ? folder.path : folder.appendingPathComponent(leaf).path
+        secondEdited = true
     }
 
     /// Return in a field: on to the second line while that cannot be used yet, otherwise the answer.

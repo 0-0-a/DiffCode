@@ -823,6 +823,11 @@ final class AppStore {
         }
     }
 
+    /// Selects the worktree at `path` once git lists it (one just made, #104).
+    func awaitWorktree(_ path: String) {
+        awaitedSelection = path
+    }
+
     func select(_ project: Project) {
         // Chosen from elsewhere (Quick Open, a new repository found): it must be in sight.
         if let index = projects.firstIndex(where: { $0.id == project.id }) {

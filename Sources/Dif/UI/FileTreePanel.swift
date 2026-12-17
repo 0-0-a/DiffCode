@@ -128,6 +128,8 @@ struct FileTreePanel: View {
     private func open(_ row: TreeRow) {
         project.treeSelectedID = row.id
         store.treeSelectionChanged(project)
+        // In the app chosen for it in Settings, when there is one (#104).
+        if !project.isRemote, store.openInTreeApp(project.url.appendingPathComponent(row.path)) { return }
         store.focusViewer()
     }
 

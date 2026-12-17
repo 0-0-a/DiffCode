@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// F4: the file on screen, opened in the user's own editor or IDE at the line they are on.
 extension AppStore {
@@ -230,5 +231,46 @@ enum EditorLauncher {
             home + "/Library/Application Support/JetBrains/Toolbox/scripts",
         ]
         return folders.lazy.map { ($0 as NSString).appendingPathComponent(program) }.first { fm.isExecutableFile(atPath: $0) }
+    }
+}
+
+/// Double-click in the file tree (#104): the file opened in an app the user chose, instead of shown here.
+extension AppStore {
+    /// Settings: picks the app, in a panel that starts in Applications.
+    func chooseTreeOpenApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.message = L("Choose the app a double-click in the file tree opens files in", "选择双击文件树里的文件时用来打开它的应用")
+        panel.prompt = L("Choose", "选择")
+        guard panel.runModal() == .OK, let app = panel.url else { return }
+        settings.treeOpenApp = app.path
+        settings.save()
+    }
+
+    /// The app's name, as Finder shows it without ".app".
+    static func openAppName(_ path: String) -> String {
+        FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    /// Opens `file` in the app chosen for double-clicks in the file tree; false when none is chosen, or it is gone and
+    /// the file is better shown here.
+    func openInTreeApp(_ file: URL) -> Bool {
+        guard let path = settings.treeOpenApp else { return false }
+        let name = Self.openAppName(path)
+        guard FileManager.default.fileExists(atPath: path) else {
+            showToast(L("\(name) is not there any more: choose another app in Settings", "找不到 \(name)，请在设置里重新选择应用"))
+            return false
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor [weak self] in
+                self?.showToast(L("\(name) could not open \(file.lastPathComponent)", "\(name) 无法打开 \(file.lastPathComponent)"))
+            }
+        }
+        return true
     }
 }

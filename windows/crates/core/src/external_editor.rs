@@ -485,6 +485,32 @@ fn run(editor: &ExternalEditor, words: Option<Vec<String>>, dir: &Path, failed: 
     Ok(())
 }
 
+/// Starts `program` on `file`, for a double-click in the file tree (#104). An error when it could not start.
+pub fn open_with(program: &Path, file: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(program);
+    cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(folder) = file.parent() {
+        cmd.current_dir(folder);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A command-line program would flash a console window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let name = program.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut child = cmd.spawn().map_err(|e| format!("{name}: {e}"))?;
+    // Waited for, so that it leaves no zombie behind when it ends.
+    let _ = std::thread::Builder::new().name("diffcode-open-with".into()).spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

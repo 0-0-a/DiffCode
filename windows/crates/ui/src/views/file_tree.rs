@@ -257,6 +257,10 @@ fn open(app: &mut App, id: ProjectId, row: &TreeRow) {
         p.tree_selected_id = Some(row.id.clone());
     }
     app.tree_selection_changed(id);
+    // In the program chosen for it in Settings, when there is one (#104).
+    if app.open_in_tree_app(id, &row.path) {
+        return;
+    }
     app.focus_viewer();
 }
 

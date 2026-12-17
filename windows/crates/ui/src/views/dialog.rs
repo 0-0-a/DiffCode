@@ -3,7 +3,7 @@
 
 use super::components::{self, ViewState};
 use crate::app::dialog::DialogStyle;
-use crate::app::{App, MenuItem};
+use crate::app::{App, MenuItem, PlatformRequest};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::geom::{Color, Rect};
@@ -311,11 +311,28 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
             }
         }
 
-        // A line to type, or two.
+        // A line to type, or two. The second made from the first, until typed in (#104).
+        if let Some(d) = app.dialog.as_mut() {
+            let first = d.input.as_ref().map(|i| i.field.text.trim().to_string()).unwrap_or_default();
+            if let Some(second) = d.second_input.as_mut() {
+                if let Some(follows) = &second.follows {
+                    if second.field.text != second.followed {
+                        second.follows = None;
+                    } else {
+                        let want = follows(&first);
+                        if want != second.field.text {
+                            second.field.set_text(&want);
+                            second.followed = want;
+                        }
+                    }
+                }
+            }
+        }
         let mut submit = false;
         let mut cancel = false;
         let mut blocked = false;
         let mut submitted_from = None;
+        let mut pick_parent = None;
         for (which, id, top) in [(0, input_id(), t.s(14.0)), (1, second_input_id(), t.s(4.0))] {
             let Some(input) = app.dialog.as_mut().and_then(|d| if which == 0 { d.input.as_mut() } else { d.second_input.as_mut() }) else { continue };
             y += top;
@@ -323,7 +340,16 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                 ui.label_with(Rect::new(x, y, inner_w, label_h - t.s(4.0)), label, t.font_w(11.5, Weight::Medium), t.text2, Align::Left, Overflow::Ellipsis);
                 y += label_h;
             }
-            let field = Rect::new(x, y, inner_w, field_h);
+            let mut field = Rect::new(x, y, inner_w, field_h);
+            if let Some(title) = &input.pick_parent {
+                let label = l("Choose…", "选择…");
+                let bw = crate::widgets::button_width(ui, &label);
+                field.w -= bw + t.s(8.0);
+                let b = Rect::new(field.right() + t.s(8.0), y, bw, field_h);
+                if crate::widgets::button(ui, id.with("choose"), b, &label, crate::widgets::ButtonKind::Secondary, true).clicked {
+                    pick_parent = Some((which, title.clone()));
+                }
+            }
             match components::field_input(ui, platform, id, &mut input.field) {
                 FieldOutcome::Submit => submitted_from = Some(which),
                 FieldOutcome::Cancel => cancel = true,
@@ -356,6 +382,22 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                 ui.label(Rect::new(x, y, inner_w, problem_h), &p, t.font(11.0), t.removed);
             }
             y += problem_h;
+        }
+        // Choose…: the folder the path's last part goes in; the path is that folder and the same last part.
+        if let Some((which, title)) = pick_parent {
+            app.requests.push(PlatformRequest::PickFolder {
+                title,
+                then: Box::new(move |app, folder| {
+                    let input = app.dialog.as_mut().and_then(|d| if which == 0 { d.input.as_mut() } else { d.second_input.as_mut() });
+                    if let Some(input) = input {
+                        let current = input.field.text.trim().to_string();
+                        let leaf = std::path::Path::new(&current).file_name().map(|n| n.to_os_string());
+                        let path = leaf.map_or(folder.clone(), |leaf| folder.join(leaf));
+                        input.field.set_text(&path.to_string_lossy());
+                        input.follows = None;
+                    }
+                }),
+            });
         }
         // Enter in the first of two fields: on to the second while that cannot be used yet, otherwise the answer.
         if let Some(which) = submitted_from {

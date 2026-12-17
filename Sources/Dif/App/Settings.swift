@@ -192,6 +192,8 @@ final class Settings {
     var logMessageHeight: Double?
     /// What the selected commit's details show (D#102).
     var logDetails: LogDetails
+    /// The app a double-click opens the file tree's files in (#104), an app bundle's path; nil: DiffCode shows them.
+    var treeOpenApp: String?
     /// Repository key → full ref name → explicit favorite choice (including unstarred defaults).
     var branchFavorites: [String: [String: Bool]] = [:]
     /// The Git graph dropdown over the whole window (its Maximize button).
@@ -300,6 +302,7 @@ final class Settings {
         logDetailsHeight = (defaults.object(forKey: "logDetailsHeight") as? Double).map { max(0, $0) }
         logMessageHeight = (defaults.object(forKey: "logMessageHeight") as? Double).map { max(0, $0) }
         logDetails = LogDetails(rawValue: defaults.string(forKey: "logDetails") ?? "") ?? .all
+        treeOpenApp = defaults.string(forKey: "treeOpenApp").flatMap { $0.isEmpty ? nil : $0 }
         gitGraphMaximized = defaults.bool(forKey: "gitGraphMaximized")
         gitGraphBranchesWidth = (defaults.object(forKey: "gitGraphBranchesWidth") as? Double).map { max(0, $0) }
         gitGraphDetails = defaults.object(forKey: "gitGraphDetails") as? Bool ?? true
@@ -367,6 +370,7 @@ final class Settings {
         defaults.set(logDetailsHeight, forKey: "logDetailsHeight")
         defaults.set(logMessageHeight, forKey: "logMessageHeight")  // nil removes the key
         defaults.set(logDetails.rawValue, forKey: "logDetails")
+        defaults.set(treeOpenApp, forKey: "treeOpenApp")  // nil removes the key
         defaults.set(branchFavorites, forKey: "branchFavorites")
         if let terminalTabs { defaults.set(terminalTabs.map(\.plist), forKey: "terminalTabs") }
         defaults.set(gitGraphMaximized, forKey: "gitGraphMaximized")

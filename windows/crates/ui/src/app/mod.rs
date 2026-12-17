@@ -34,6 +34,7 @@ pub mod settings;
 pub mod ssh_projects;
 pub mod stash_actions;
 pub mod staging_actions;
+pub mod worktrees;
 pub mod terminal;
 pub mod themes;
 pub mod update;

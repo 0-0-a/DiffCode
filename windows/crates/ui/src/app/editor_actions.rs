@@ -199,3 +199,39 @@ impl App {
         self.ask(request);
     }
 }
+
+/// The name a program the file tree's files open in goes by: its file's, without ".exe".
+pub fn tree_app_name(program: &Path) -> String {
+    program.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+impl App {
+    /// Settings: picks the program a double-click in the file tree opens files in (#104).
+    pub fn choose_tree_open_app(&mut self) {
+        let kind = crate::platform::FileKind { name: l("Programs", "程序"), extension: if cfg!(windows) { "exe".into() } else { String::new() } };
+        self.requests.push(super::PlatformRequest::PickFile {
+            title: l("Choose the program a double-click in the file tree opens files in", "选择双击文件树里的文件时用来打开它的程序"),
+            kind,
+            then: Box::new(|app, program| {
+                app.settings.tree_open_app = Some(program);
+                app.settings.save();
+            }),
+        });
+    }
+
+    /// Opens `path` of the project in the program chosen for double-clicks in the file tree (#104); false when none
+    /// is chosen, or it is gone and the file is better shown here.
+    pub fn open_in_tree_app(&mut self, id: ProjectId, path: &str) -> bool {
+        let Some(program) = self.settings.tree_open_app.clone() else { return false };
+        let Some(root) = self.project(id).map(|p| p.url.clone()).filter(|u| !crate::core::ssh::is_remote(u)) else { return false };
+        let name = tree_app_name(&program);
+        if !program.is_file() {
+            self.show_toast(lf!("{name} is not there any more: choose another program in Settings", "找不到 {name}，请在设置里重新选择程序"));
+            return false;
+        }
+        if let Err(message) = external_editor::open_with(&program, &join_repo_path(&root, path)) {
+            self.show_toast(message);
+        }
+        true
+    }
+}

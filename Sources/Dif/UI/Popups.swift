@@ -1239,6 +1239,8 @@ struct SettingsView: View {
             }
             if AppEnvironment.canOpenEditors {
                 row({ let keys = store.shortcutLabel("file.openInEditor"); return keys.isEmpty ? L("External editor", "外部编辑器") : L("External editor (\(keys))", "外部编辑器（\(keys)）") }()) { editorPicker(settings.editor) }
+                // What a double-click on a file of the file tree does (#104): shown here unless an app is chosen.
+                row(L("Double-click in file tree", "双击文件树里的文件")) { treeOpenPicker(settings.treeOpenApp) }
             }
             if AppEnvironment.canRunAI {
                 VStack(alignment: .trailing, spacing: 6) {
@@ -1312,6 +1314,30 @@ struct SettingsView: View {
             ForEach(choices, id: \.self) { family in
                 Text(family == missing ? family + L(" (not installed)", "（未安装）") : family).tag(String?.some(family))
             }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .frame(width: UI.s(240), alignment: .trailing)
+    }
+
+    /// Shown here, or opened in the app chosen, with a way to choose another.
+    private func treeOpenPicker(_ current: String?) -> some View {
+        let choose = "\u{0}choose"
+        return Picker("", selection: Binding(get: { current }, set: { value in
+            if value == choose {
+                store.chooseTreeOpenApp()
+            } else {
+                store.settings.treeOpenApp = value
+                store.settings.save()
+            }
+        })) {
+            Text(L("Show in DiffCode", "在 DiffCode 里查看")).tag(String?.none)
+            if let current {
+                Divider()
+                Text(L("Open in \(AppStore.openAppName(current))", "用 \(AppStore.openAppName(current)) 打开")).tag(String?.some(current))
+            }
+            Divider()
+            Text(L("Choose App…", "选择应用…")).tag(String?.some(choose))
         }
         .pickerStyle(.menu)
         .labelsHidden()

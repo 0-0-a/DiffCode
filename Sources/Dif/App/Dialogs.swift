@@ -78,6 +78,11 @@ struct DialogRequest {
         var selection: NSRange?
         /// Why the text cannot be used yet, shown under the field; nil when it can.
         var problem: (String) -> String? = { _ in nil }
+        /// The second line made from the first, as long as it was not typed in itself (a worktree's folder from its
+        /// branch, #104).
+        var follows: ((String) -> String)?
+        /// A Choose… button by the field, which picks the folder the path's last part goes in; the panel's message.
+        var pickParent: String?
     }
 
     /// Ways to do it, one of which is picked (the modes of a reset); ↑ and ↓ move the pick.

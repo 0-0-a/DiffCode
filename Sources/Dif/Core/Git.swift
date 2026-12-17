@@ -417,6 +417,18 @@ enum Git {
         return parseWorktrees(text)
     }
 
+    /// Adds a linked worktree at `path` with `branch` checked out there (#104); `create` makes the branch first, from
+    /// the current HEAD.
+    static func addWorktree(at path: String, branch: String, create: Bool, in dir: URL) async throws {
+        _ = try await run(["worktree", "add"] + (create ? ["-b", branch, "--", path] : ["--", path, branch]), in: dir)
+    }
+
+    /// Deletes a linked worktree's folder and git's note of it (#104); its branch stays. `force` throws away its
+    /// changes, which git otherwise refuses to.
+    static func removeWorktree(at path: String, force: Bool, in dir: URL) async throws {
+        _ = try await run(["worktree", "remove"] + (force ? ["--force"] : []) + ["--", path], in: dir)
+    }
+
     static func parseWorktrees(_ text: String) -> [Worktree] {
         var list: [Worktree] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {

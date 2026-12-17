@@ -572,6 +572,29 @@ pub fn checked_out_branches(dir: &Path) -> HashSet<String> {
     worktrees(dir).into_iter().filter_map(|w| w.branch).collect()
 }
 
+/// Adds a linked worktree at `path` with `branch` checked out there (#104); `create` makes the branch first, from
+/// the current HEAD.
+pub fn add_worktree(dir: &Path, path: &Path, branch: &str, create: bool) -> Result<()> {
+    let path = path.to_string_lossy().to_string();
+    let args: Vec<String> = if create {
+        vec!["worktree".into(), "add".into(), "-b".into(), branch.into(), "--".into(), path]
+    } else {
+        vec!["worktree".into(), "add".into(), "--".into(), path, branch.into()]
+    };
+    run(dir, args).map(|_| ())
+}
+
+/// Deletes a linked worktree's folder and git's note of it (#104); its branch stays. `force` throws away its
+/// changes, which git otherwise refuses to.
+pub fn remove_worktree(dir: &Path, path: &Path, force: bool) -> Result<()> {
+    let mut args: Vec<String> = vec!["worktree".into(), "remove".into()];
+    if force {
+        args.push("--force".into());
+    }
+    args.extend(["--".into(), path.to_string_lossy().to_string()]);
+    run(dir, args).map(|_| ())
+}
+
 pub fn parse_worktrees(text: &str, path: impl Fn(&str) -> PathBuf) -> Vec<Worktree> {
     let mut list: Vec<Worktree> = Vec::new();
     for line in text.lines() {
@@ -1625,6 +1648,35 @@ mod tests {
     }
 
     use super::*;
+
+    /// New Worktree… and Remove Worktree (#104): a new branch or one already there checked out beside the repository;
+    /// a worktree with changes removed only when forced, its branch kept.
+    #[test]
+    fn worktrees_are_added_and_removed() {
+        if !is_available() {
+            return;
+        }
+        let dir = forked();
+        let root = dir.path();
+        let base = tempfile::tempdir().unwrap();
+        let fresh = base.path().join("cart-coupons");
+        add_worktree(root, &fresh, "cart/coupons", true).unwrap();
+        let other = base.path().join("main-copy");
+        add_worktree(root, &other, "main", false).unwrap();
+        let branches = checked_out_branches(root);
+        assert!(branches.contains("refs/heads/cart/coupons") && branches.contains("refs/heads/main"));
+        assert!(fresh.join("a.txt").exists());
+        // Git checks a branch out in one worktree only.
+        assert!(add_worktree(root, &base.path().join("again"), "main", false).is_err());
+        std::fs::write(other.join("new.txt"), "draft\n").unwrap();
+        assert!(remove_worktree(root, &other, false).is_err());
+        assert!(other.exists());
+        remove_worktree(root, &other, true).unwrap();
+        assert!(!other.exists());
+        remove_worktree(root, &fresh, false).unwrap();
+        assert_eq!(worktrees(root).len(), 1);
+        assert!(run_string(root, ["branch", "--list", "cart/coupons"]).unwrap().contains("cart/coupons"));
+    }
 
     #[test]
     fn work_trees_are_read_from_git() {

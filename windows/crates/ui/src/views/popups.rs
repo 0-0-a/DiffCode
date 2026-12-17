@@ -1437,6 +1437,28 @@ fn settings(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn P
                     });
                 }
 
+                // What a double-click on a file of the file tree does (#104): shown here unless a program is chosen.
+                let r = row(ui, &mut y, &l("Double-click in file tree", "双击文件树里的文件"));
+                let shown = l("Show in DiffCode", "在 DiffCode 里查看");
+                let current = app.settings.tree_open_app.clone();
+                let title = current.as_deref().map_or_else(|| shown.clone(), |p| {
+                    let name = crate::app::editor_actions::tree_app_name(p);
+                    lf!("Open in {name}", "用 {name} 打开")
+                });
+                if let Some(at) = dropdown_button(ui, Id::new("set-tree-open"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &title) {
+                    let mut items = vec![MenuItem::new(shown, |app: &mut App| {
+                        app.settings.tree_open_app = None;
+                        app.settings.save();
+                    })
+                    .checked(current.is_none())];
+                    if current.is_some() {
+                        items.push(MenuItem::new(title, |_: &mut App| {}).checked(true));
+                    }
+                    items.push(MenuItem::separator());
+                    items.push(MenuItem::new(l("Choose Program…", "选择程序…"), |app: &mut App| app.choose_tree_open_app()));
+                    app.open_choice_menu(at, items);
+                }
+
                 let r = row(ui, &mut y, &l("AI command", "AI 命令"));
                 let title = app.settings.ai_command.clone().unwrap_or_else(|| l("Not set", "未设置"));
                 if let Some(at) = dropdown_button(ui, Id::new("set-ai"), Rect::new(r.right() - control_w, r.y, control_w, r.h), &title) {
@@ -1516,8 +1538,8 @@ fn settings_height(app: &App, ui: &Ui, section: SettingsSection, restart: bool, 
         // The web pictures' line.
         SettingsSection::Viewer => (5, 1, 0.0),
         // The staging area's, Commit and Push's (#62), the automatic fetch's (#51), the author pictures' (#82), the
-        // proxy's (#66), the AI command's (#35) and the terminal shell's (#92).
-        SettingsSection::Git => (7 + usize::from(app.has_terminal()), 6 + usize::from(app.has_terminal()), 0.0),
+        // proxy's (#66), the AI command's (#35) and the terminal shell's (#92); the double-click's row (#104) has none.
+        SettingsSection::Git => (8 + usize::from(app.has_terminal()), 6 + usize::from(app.has_terminal()), 0.0),
     };
     let rows = rows as f32;
     t.s(20.0) * 2.0 + rows * t.s(28.0) + (rows - 1.0) * t.s(16.0) + notes as f32 * t.s(28.0) + t.s(extra)

@@ -843,6 +843,10 @@ impl LinuxPlatform {
 
 /// Files of `kind` and, with `any`, every file.
 fn add_file_filters(dialog: &gtk::FileChooserDialog, kind: &FileKind, any: bool) {
+    // No extension (programs, #104): any file.
+    if kind.extension.is_empty() {
+        return;
+    }
     let pattern = format!("*.{}", kind.extension);
     let filter = gtk::FileFilter::new();
     filter.set_name(Some(&format!("{} ({pattern})", kind.name)));
