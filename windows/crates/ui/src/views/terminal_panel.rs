@@ -4,7 +4,7 @@
 //! The screen is drawn cell by cell from alacritty_terminal's grid: plain ASCII in runs, anything wider or from
 //! another face one character at a time at its own column, so the columns stay true whatever the font falls back to.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::components::key_caps;
 use crate::app::project::ProjectId;
@@ -248,6 +248,8 @@ struct TabRow {
     name: String,
     detail: String,
     dot: Color,
+    /// Running something, and not waiting on you: its light breathes.
+    breathes: bool,
     icon: Option<(crate::paint::ImageSource, Size)>,
     avatar_name: String,
 }
@@ -279,6 +281,7 @@ fn tab_list(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect,
                 name,
                 detail,
                 dot,
+                breathes: s.is_busy && !s.needs_attention,
                 icon: project.and_then(|p| p.icon.clone()),
                 avatar_name: project.map(|p| p.name.clone()).unwrap_or_default(),
             })
@@ -333,11 +336,16 @@ fn tab_row(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect, 
             ui.icon(Icon::Folder, mark.inset(t.s(4.0)), t.text2);
         }
     }
-    // The tab's state, at the mark's corner: running something, or rang while out of sight.
-    let d = t.s(7.0);
+    // The tab's state, at the mark's corner: running something (a green light that breathes slowly), or rang while
+    // out of sight.
+    let d = t.s(if row.breathes { 8.0 } else { 7.0 });
     let dot_c = Point::new(mark.right() - d * 0.3, mark.bottom() - d * 0.3);
     ui.painter.fill_ellipse(dot_c, d / 2.0 + 1.5, d / 2.0 + 1.5, if selected { t.selection } else { t.panel });
-    ui.painter.fill_ellipse(dot_c, d / 2.0, d / 2.0, row.dot);
+    if row.breathes {
+        breathing_light(ui, dot_c, d, row.dot);
+    } else {
+        ui.painter.fill_ellipse(dot_c, d / 2.0, d / 2.0, row.dot);
+    }
 
     let close_w = t.s(18.0);
     let close = Rect::new(card.right() - t.s(4.0) - close_w, card.center().y - close_w / 2.0, close_w, close_w);
@@ -396,6 +404,23 @@ fn tab_menu(app: &mut App, id: SessionId, at: Point) {
     app.open_menu(at, items);
 }
 
+/// How far into its breath a light is: 1 bright, 0 dim, about every 2.4 seconds.
+fn breath() -> f32 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let phase = (START.get_or_init(Instant::now).elapsed().as_millis() % 2400) as f32 / 2400.0;
+    0.5 + 0.5 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// A light that breathes slowly, with a glow that spreads as it brightens: a tab running something. Redrawn a few
+/// times a second, and only while it is in sight.
+fn breathing_light(ui: &mut Ui, center: Point, d: f32, color: Color) {
+    let b = breath();
+    let glow = d / 2.0 * (1.0 + 0.8 * b);
+    ui.painter.fill_ellipse(center, glow, glow, color.alpha(0.3 * b));
+    ui.painter.fill_ellipse(center, d / 2.0, d / 2.0, color.alpha(0.35 + 0.65 * b));
+    ui.repaint_after(Duration::from_millis(66));
+}
+
 fn dot_color(ui: &Ui, s: &crate::terminal::Session) -> Color {
     let t = ui.theme;
     if s.needs_attention {
@@ -425,6 +450,7 @@ fn pane_header(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, header: 
     }
     let r = ui.interact(hid, header);
     let Some(s) = app.terminals.session(id) else { return };
+    let breathes = s.is_busy && !s.needs_attention;
     let dot = if s.needs_attention {
         orange(ui)
     } else if s.is_busy {
@@ -448,7 +474,11 @@ fn pane_header(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, header: 
     let limit = close.x - t.s(4.0);
     let mut x = header.x + t.s(12.0);
     let d = 6.0;
-    ui.painter.fill_ellipse(Point::new(x + d / 2.0, cy), d / 2.0, d / 2.0, dot);
+    if breathes {
+        breathing_light(ui, Point::new(x + d / 2.0, cy), d, dot);
+    } else {
+        ui.painter.fill_ellipse(Point::new(x + d / 2.0, cy), d / 2.0, d / 2.0, dot);
+    }
     x += d + t.s(6.0);
     let name_font = t.font_w(11.5, if focused { Weight::Semibold } else { Weight::Medium });
     let name_w = ui.text_width(&name, name_font).ceil().min((limit - x).max(0.0));

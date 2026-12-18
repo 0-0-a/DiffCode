@@ -1,4 +1,5 @@
 import SwiftUI
+import QuartzCore
 
 /// The terminals: the list of every tab on the left, the one picked on the right. Under the viewer, beside it in a
 /// column (#43), or filling the window when maximized.
@@ -170,9 +171,17 @@ private struct TerminalHeader<Buttons: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             if let session {
-                Circle()
-                    .fill(TerminalTabRow.dotColor(session))
-                    .frame(width: 6, height: 6)
+                Group {
+                    if session.isBusy && !session.needsAttention {
+                        BreathingLight(color: Palette.added, ring: nil, diameter: 6)
+                            .frame(width: 12, height: 12)
+                            .padding(-3)
+                    } else {
+                        Circle()
+                            .fill(TerminalTabRow.dotColor(session))
+                    }
+                }
+                .frame(width: 6, height: 6)
                 Text(session.processName)
                     .font(.ui(size: 11.5, weight: isFocused ? .semibold : .medium))
                     .foregroundStyle(isFocused ? Color.difText : Color.difText2)
@@ -278,7 +287,12 @@ private struct TerminalTabRow: View {
         HStack(spacing: 8) {
             icon(project)
                 .overlay(alignment: .bottomTrailing) {
-                    if compact || session.needsAttention || session.isBusy {
+                    if session.isBusy && !session.needsAttention {
+                        // Running something: a green light that breathes slowly, at the mark's corner.
+                        BreathingLight(color: Palette.added, ring: Palette.panel, diameter: 8)
+                            .frame(width: 16, height: 16)
+                            .offset(x: 6.5, y: 6.5)
+                    } else if compact || session.needsAttention {
                         Circle()
                             .fill(Self.dotColor(session))
                             .frame(width: 7, height: 7)
@@ -352,6 +366,118 @@ private struct TerminalTabRow: View {
                 .foregroundStyle(Color.difText2)
                 .frame(width: UI.s(20), height: UI.s(20))
                 .background(RoundedRectangle(cornerRadius: UI.s(20) * 0.22, style: .continuous).fill(Color.difChip))
+        }
+    }
+}
+
+/// A light that breathes slowly: a terminal tab running something. Core Animation draws and animates it, so it costs
+/// the app nothing between frames; with Reduce Motion on it stays lit.
+struct BreathingLight: NSViewRepresentable {
+    var color: NSColor
+    /// A ring in the surface's color that sets the light off from what it sits on (a project's mark).
+    var ring: NSColor?
+    var diameter: CGFloat
+
+    func makeNSView(context: Context) -> LightView { LightView() }
+
+    func updateNSView(_ view: LightView, context: Context) {
+        view.configure(color: color, ring: ring, diameter: diameter)
+    }
+
+    final class LightView: NSView {
+        private let ringLayer = CALayer()
+        private let halo = CALayer()
+        private let dot = CALayer()
+        private var color = NSColor.systemGreen
+        private var ring: NSColor?
+        private var diameter: CGFloat = 8
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = false
+            for sub in [ringLayer, halo, dot] { layer?.addSublayer(sub) }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var isFlipped: Bool { true }
+        // Clicks go to the row under it.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func configure(color: NSColor, ring: NSColor?, diameter: CGFloat) {
+            self.color = color
+            self.ring = ring
+            if self.diameter != diameter { self.diameter = diameter; needsLayout = true }
+            applyColors()
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            func place(_ layer: CALayer, _ size: CGFloat) {
+                layer.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+                layer.position = center
+                layer.cornerRadius = size / 2
+            }
+            place(ringLayer, diameter + 3)
+            place(halo, diameter)
+            place(dot, diameter)
+            CATransaction.commit()
+            breathe()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            applyColors()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            breathe()
+        }
+
+        private func applyColors() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                ringLayer.backgroundColor = ring?.cgColor
+                ringLayer.isHidden = ring == nil
+                dot.backgroundColor = color.cgColor
+                halo.backgroundColor = color.withAlphaComponent(0.5).cgColor
+            }
+            CATransaction.commit()
+        }
+
+        /// Bright, with a glow around it, then dim and back, about every 2.4 seconds.
+        private func breathe() {
+            guard window != nil, dot.animation(forKey: "breathe") == nil else { return }
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                halo.opacity = 0
+                return
+            }
+            let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+            let light = CABasicAnimation(keyPath: "opacity")
+            light.fromValue = 1
+            light.toValue = 0.35
+            let glow = CABasicAnimation(keyPath: "opacity")
+            glow.fromValue = 0.6
+            glow.toValue = 0
+            let spread = CABasicAnimation(keyPath: "transform.scale")
+            spread.fromValue = 1.8
+            spread.toValue = 1
+            for (layer, animations) in [(dot, [light]), (halo, [glow, spread])] {
+                let group = CAAnimationGroup()
+                group.animations = animations
+                group.duration = 1.2
+                group.autoreverses = true
+                group.repeatCount = .infinity
+                group.timingFunction = timing
+                group.isRemovedOnCompletion = false
+                layer.add(group, forKey: "breathe")
+            }
         }
     }
 }
