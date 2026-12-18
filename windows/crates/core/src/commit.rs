@@ -400,7 +400,7 @@ pub fn partial_sides(change: &FileChange, root: &Path) -> Result<Sides> {
             vec![Hunk::lines(0, old_text.len(), 0, 0)]
         }
     } else {
-        diff::compute_hunks(Some(&old), Some(&new), false).ok_or_else(|| {
+        diff::compute_hunks(Some(&old), Some(&new), false, root).ok_or_else(|| {
             Failure::new(lf!("Could not compare “{name}” with HEAD.", "无法把“{name}”和 HEAD 比较。"))
         })?
     };

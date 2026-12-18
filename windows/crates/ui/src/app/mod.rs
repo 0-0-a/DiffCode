@@ -220,6 +220,8 @@ impl MenuItem {
 /// What the app needs the window or the system for, done at the end of the frame.
 pub enum PlatformRequest {
     PickFolder { title: String, then: Box<dyn FnOnce(&mut App, PathBuf)> },
+    /// The folder picker, opening in a folder (#112).
+    PickFolderIn { title: String, folder: PathBuf, then: Box<dyn FnOnce(&mut App, PathBuf)> },
     PickFile { title: String, kind: crate::platform::FileKind, then: Box<dyn FnOnce(&mut App, PathBuf)> },
     SaveFile { title: String, name: String, kind: crate::platform::FileKind, then: Box<dyn FnOnce(&mut App, PathBuf)> },
     /// The save dialog, starting in a folder.
@@ -363,8 +365,10 @@ pub struct App {
     waited_for_remote_writes: bool,
     /// The window is closing: its shells are ending, which is no reason to forget that the terminals were shown (#40).
     closing: bool,
-    /// No Git was found: the window shows how to get it.
+    /// No Git was found on this computer: a project that needs it shows how to get it (`needs_missing_git`).
     pub git_missing: bool,
+    /// The WSL distros there are, read when the need for Git is shown and again on Check Again (#112).
+    pub wsl_distros: Option<Vec<String>>,
     /// What the views remember between frames (scroll positions and the like).
     pub views: crate::views::ViewState,
     /// A folder is being dragged over the window.
@@ -482,6 +486,7 @@ impl App {
             waited_for_remote_writes: false,
             closing: false,
             git_missing: false,
+            wsl_distros: None,
             views: Default::default(),
             drop_targeted: false,
             caption_width: 0.0,
@@ -505,6 +510,12 @@ impl App {
     pub fn current_project(&self) -> Option<&Project> {
         let id = self.selected?;
         self.projects.iter().find(|p| p.id == id)
+    }
+
+    /// The window shows how to get Git instead of the project: there is none on this computer, and the project (or
+    /// the welcome, with none) needs it. A repository inside WSL does not: its git is the distro's own (#112).
+    pub fn needs_missing_git(&self) -> bool {
+        self.git_missing && self.current_project().is_none_or(|p| git::needs_local_git(&p.url))
     }
 
     pub fn current_project_mut(&mut self) -> Option<&mut Project> {
@@ -567,12 +578,13 @@ impl App {
             p.refresh();
         }
         self.sync_viewer();
-        // Without Git there is nothing to show; the panels make way for how to get it.
+        // Without Git a project here has nothing to show: the panels make way for how to get it. One inside WSL has its
+        // distro's git, and shows (#112).
         self.git_missing = !git::is_available();
         // The terminals were on screen when DiffCode last quit (#40): they come back, as Alt+F12 would bring them; the
         // keyboard stays where it is. The main window's tabs from then open again, each project's the first time its
         // terminal shows (#88); without them (saved by an older version), a shell in the current project.
-        if !self.git_missing && self.has_terminal() {
+        if !self.needs_missing_git() && self.has_terminal() {
             match self.settings.terminal_tabs.clone().filter(|_| self.single.is_none()) {
                 Some(tabs) => {
                     self.terminals.pending_tabs = tabs;
@@ -655,6 +667,7 @@ impl App {
     /// Looks for Git again (after installing it).
     pub fn check_git_again(&mut self) {
         git::relocate_executable();
+        self.wsl_distros = None;
         self.git_missing = !git::is_available();
         if !self.git_missing {
             for p in &mut self.projects {
@@ -845,6 +858,16 @@ impl App {
     pub fn present_add_project(&mut self) {
         self.requests.push(PlatformRequest::PickFolder {
             title: l("Choose a Git repository, or a folder containing several", "选择 Git 仓库，或包含多个仓库的文件夹"),
+            then: Box::new(|app, path| app.add_projects(vec![path])),
+        });
+    }
+
+    /// The same, with the picker opening on the distro's files (#112): without Git for Windows, the repositories
+    /// inside WSL are the ones that work.
+    pub fn present_add_wsl_project(&mut self, distro: &str) {
+        self.requests.push(PlatformRequest::PickFolderIn {
+            title: l("Choose a Git repository in WSL, or a folder containing several", "选择 WSL 里的 Git 仓库，或包含多个仓库的文件夹"),
+            folder: PathBuf::from(format!(r"\\wsl.localhost\{distro}")),
             then: Box::new(|app, path| app.add_projects(vec![path])),
         });
     }
@@ -2943,6 +2966,11 @@ impl Program for App {
                         then(self, path);
                     }
                 }
+                PlatformRequest::PickFolderIn { title, folder, then } => {
+                    if let Some(path) = platform.pick_folder_in(&title, &folder) {
+                        then(self, path);
+                    }
+                }
                 PlatformRequest::PickFile { title, kind, then } => {
                     if let Some(path) = platform.pick_file(&title, &kind) {
                         then(self, path);
@@ -3188,6 +3216,28 @@ mod tests {
 
     fn git(root: &Path, args: &[&str]) {
         assert!(Command::new("git").args(args).current_dir(root).status().unwrap().success(), "git {args:?}");
+    }
+
+    /// Without Git for Windows (#112), a project in a Windows folder (or the welcome, with none chosen) shows how to
+    /// get it; one inside WSL shows its changes, its git being the distro's own. With Git, every project shows.
+    #[cfg(windows)]
+    #[test]
+    fn without_git_for_windows_only_a_wsl_repository_works() {
+        use crate::layout::Region;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        app.projects = vec![Project::new(1, PathBuf::from(r"\\wsl.localhost\Ubuntu\home\me\app")), Project::new(2, PathBuf::from(r"C:\work\shop"))];
+        app.git_missing = true;
+        assert!(app.needs_missing_git());
+        app.selected = Some(1);
+        assert!(!app.needs_missing_git());
+        assert!(app.available_regions().contains(&Region::List));
+        app.selected = Some(2);
+        assert!(app.needs_missing_git());
+        assert!(!app.available_regions().contains(&Region::List));
+        assert!(app.shown_regions().contains(&Region::Viewer));
+        app.git_missing = false;
+        assert!(!app.needs_missing_git());
     }
 
     /// The × in the viewer's header (#87): it closes the file on screen, and the viewer stays empty, even as the lists

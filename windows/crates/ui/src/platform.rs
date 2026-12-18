@@ -100,6 +100,15 @@ pub trait Platform {
     fn clipboard(&mut self) -> &mut dyn Clipboard;
     /// The system's folder picker; `None` when cancelled.
     fn pick_folder(&mut self, title: &str) -> Option<PathBuf>;
+    /// The folder picker, opening in `folder` where the system can (WSL's distros, #112).
+    fn pick_folder_in(&mut self, title: &str, folder: &Path) -> Option<PathBuf> {
+        let _ = folder;
+        self.pick_folder(title)
+    }
+    /// The WSL distros set up for this user, the default one first (#112); none on systems without WSL.
+    fn wsl_distros(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     /// The system's file picker, offering files of one kind; `None` when cancelled.
     fn pick_file(&mut self, title: &str, kind: &FileKind) -> Option<PathBuf> {
         let _ = (title, kind);

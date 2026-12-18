@@ -14,6 +14,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use diffcode_core::commit::{self, ChangeLine, PartialFile};
+use diffcode_core::diff::{self, Hunk};
 use diffcode_core::git::{self, ChangeKind};
 use diffcode_core::{remote, watcher};
 
@@ -99,6 +100,28 @@ fn a_repository_in_a_distro_works_through_wsl() {
     assert_eq!(git::repository_root(&linked).as_deref(), Some(linked.as_path()));
     let linked_git = remote::git_directory(&linked).expect("linked git directory");
     assert!(linked_git.join("HEAD").is_file(), "{linked_git:?}");
+}
+
+/// The texts DiffCode shows from a repository inside a distro are compared by Git for Windows when there is one, and by
+/// the distro's own git when there is none (#112). Run it both ways: as it is, and with Git for Windows out of sight
+/// (a PATH without it, and ProgramFiles, ProgramW6432, ProgramFiles(x86) and LOCALAPPDATA naming an empty folder).
+#[test]
+#[ignore]
+fn texts_from_a_distro_are_compared_with_or_without_git_for_windows() {
+    let scratch = Scratch::new("hunks");
+    let (old, new) = (b"one\ntwo\nthree\n".as_slice(), b"one\n2\nthree\nfour\n".as_slice());
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        let hunks = diff::compute_hunks(Some(old), Some(new), false, &scratch.0).expect("compared");
+        times.push(started.elapsed());
+        assert_eq!(hunks, [Hunk::lines(1, 1, 1, 1), Hunk::lines(3, 0, 3, 1)]);
+    }
+    println!("Git for Windows: {:?}; compared in {times:?}", git::is_available().then(git::executable));
+    if !git::is_available() {
+        // A folder of Windows has nothing to compare them with.
+        assert_eq!(diff::compute_hunks(Some(old), Some(new), false, &std::env::temp_dir()), None);
+    }
 }
 
 #[test]

@@ -143,7 +143,7 @@ pub fn staging_sides(change: &FileChange, root: &Path) -> Result<Sides> {
             vec![Hunk::lines(0, old_text.len(), 0, 0)]
         }
     } else {
-        diff::compute_hunks(Some(&old), Some(&new), false)
+        diff::compute_hunks(Some(&old), Some(&new), false, root)
             .ok_or_else(|| Failure::new(lf!("Could not compare “{name}”.", "无法比较“{name}”。")))?
     };
     Ok(Sides { old, new, old_text, new_text, hunks })

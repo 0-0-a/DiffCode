@@ -68,6 +68,12 @@ impl Location {
         None
     }
 
+    /// A folder on Windows as this distro reaches it, written as a folder of the distro: `C:\Temp\x` becomes
+    /// `\\wsl.localhost\Ubuntu\mnt\c\Temp\x`, where git runs (through `wsl.exe`) in `/mnt/c/Temp/x` (#112).
+    pub fn reached_from_inside(&self, windows: &str) -> Option<PathBuf> {
+        Some(self.windows_path(&self.linux_path(windows)?))
+    }
+
     /// One git argument, with a Windows path in it (`C:\…\message`, `--file=C:\…`) put as the distro sees it.
     /// Everything else (options, revisions, repository-relative paths) passes as it is.
     pub fn linux_argument(&self, argument: &str) -> String {
@@ -165,6 +171,11 @@ mod tests {
         assert_eq!(at.linux_path(r"\\wsl$\ubuntu\tmp\x").as_deref(), Some("/tmp/x"));
         assert_eq!(at.linux_path(r"\\wsl.localhost\Debian\tmp\x"), None);
         assert_eq!(at.linux_path("src/main.rs"), None);
+        // A folder of Windows, written as the distro's folder for it: git run there works in /mnt (#112).
+        let scratch = at.reached_from_inside(r"C:\Users\me\AppData\Local\Temp\diffcode-7").unwrap();
+        assert_eq!(scratch, PathBuf::from(r"\\wsl.localhost\Ubuntu\mnt\c\Users\me\AppData\Local\Temp\diffcode-7"));
+        assert_eq!(parse(&scratch.to_string_lossy()).unwrap().linux, "/mnt/c/Users/me/AppData/Local/Temp/diffcode-7");
+        assert_eq!(at.reached_from_inside(r"\\server\share\temp"), None);
     }
 
     #[test]

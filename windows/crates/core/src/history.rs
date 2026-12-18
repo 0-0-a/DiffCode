@@ -230,7 +230,7 @@ pub fn line_history(
 pub fn head_lines(path: &str, head_path: &str, lines: (usize, usize), dir: &Path) -> Option<(usize, usize)> {
     let new = crate::host::read(&join_repo_path(dir, path))?;
     let old = git::blob("HEAD", head_path, dir)?;
-    let hunks = diff::compute_hunks(Some(&old), Some(&new), false)?;
+    let hunks = diff::compute_hunks(Some(&old), Some(&new), false, dir)?;
     old_lines_for_new(lines, &hunks, git::line_count_of(&old))
 }
 

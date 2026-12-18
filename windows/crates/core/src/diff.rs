@@ -1140,7 +1140,7 @@ fn build(request: &DiffRequest) -> DiffDocument {
         if matches!(request.source, Source::Worktree { .. }) && new_data.is_some() { Some(request.full_path()) } else { None };
     let (left, (right, editing), raw_hunks) = std::thread::scope(|s| {
         let left = s.spawn(|| make_buffer(old_data.as_deref(), language));
-        let hunks = s.spawn(|| compute_hunks(old_data.as_deref(), new_data.as_deref(), request.ignore_whitespace));
+        let hunks = s.spawn(|| compute_hunks(old_data.as_deref(), new_data.as_deref(), request.ignore_whitespace, &request.root));
         let right = match (&new_data, &worktree_path) {
             (Some(data), Some(path)) => {
                 let (b, e) = make_worktree_side(data, language, path, old_data.clone());
@@ -1287,9 +1287,33 @@ fn make_buffer(data: Option<&[u8]>, language: &'static LanguageSpec) -> TextBuff
 
 /// Line-level hunks via `git diff --no-index` on the exact bytes being displayed, so the
 /// hunks always agree with the text on screen regardless of filters, renames or repo state.
-/// None when git could not compare them.
-pub fn compute_hunks(old: Option<&[u8]>, new: Option<&[u8]>, ignore_whitespace: bool) -> Option<Vec<Hunk>> {
-    compute_hunks_with(old, new, ignore_whitespace, &[])
+/// `near` is the folder the texts come from: with no git on this computer, a repository inside WSL has its distro's
+/// git compare them (#112). None when git could not compare them.
+pub fn compute_hunks(old: Option<&[u8]>, new: Option<&[u8]>, ignore_whitespace: bool, near: &Path) -> Option<Vec<Hunk>> {
+    compute_hunks_with(old, new, ignore_whitespace, near, &[])
+}
+
+/// The folder `git diff --no-index` runs in, on the scratch files in `scratch`: that one, with this computer's git.
+/// Without it, for texts from a repository inside WSL (`near`), the same folder as that distro reaches it
+/// (`/mnt/c/…`), so the distro's git compares them (#112). Measured on a Windows PC, that takes as long as copying
+/// the files into the distro would: the 0.1 s wsl.exe takes to start, more than Git for Windows takes.
+fn scratch_git_folder(scratch: &Path, near: Option<crate::wsl::Location>, local_git: bool) -> PathBuf {
+    if local_git {
+        return scratch.to_path_buf();
+    }
+    near.and_then(|at| at.reached_from_inside(&scratch.to_string_lossy())).unwrap_or_else(|| scratch.to_path_buf())
+}
+
+/// The scratch folder by its long name (TEMP may give `C:\Users\ADMINI~1\…`, which the distro need not know).
+fn scratch_long_name() -> &'static Path {
+    static LONG: LazyLock<PathBuf> = LazyLock::new(|| {
+        let scratch = scratch_directory();
+        let _ = std::fs::create_dir_all(scratch);
+        let long = std::fs::canonicalize(scratch).ok();
+        let drive = long.as_ref().and_then(|p| p.to_str()?.strip_prefix(r"\\?\").filter(|p| !p.starts_with(r"UNC\")).map(PathBuf::from));
+        drive.unwrap_or_else(|| scratch.to_path_buf())
+    });
+    &LONG
 }
 
 /// `compute_hunks` with `env` added to git's environment (tests give it settings of their own).
@@ -1297,6 +1321,7 @@ fn compute_hunks_with(
     old: Option<&[u8]>,
     new: Option<&[u8]>,
     ignore_whitespace: bool,
+    near: &Path,
     env: &[(&str, &str)],
 ) -> Option<Vec<Hunk>> {
     let (Some(old), Some(new)) = (old, new) else { return Some(Vec::new()) };
@@ -1351,7 +1376,11 @@ fn compute_hunks_with(
     }
     args.push(a);
     args.push(b);
-    let mut command = git::cmd(scratch, args).ok(&[0, 1]);
+    // Only a repository inside WSL looks for Git for Windows: the others run it as they always did.
+    let wsl = crate::wsl::location(near);
+    let local_git = wsl.is_none() || git::is_available();
+    let folder = scratch_git_folder(if local_git { scratch } else { scratch_long_name() }, wsl, local_git);
+    let mut command = git::cmd(&folder, args).ok(&[0, 1]);
     for (key, value) in env {
         command = command.env(key, *value);
     }
@@ -1517,12 +1546,26 @@ mod tests {
         assert_eq!(b.spans_at(2)[0].kind, syntax::TokenKind::Comment);
     }
 
+    /// Without Git for Windows, texts from a repository inside WSL are compared by its distro's git, in the scratch
+    /// folder as the distro reaches it (#112); with it, or for other folders, git runs in the scratch folder as before.
+    #[test]
+    fn without_git_here_a_wsl_repositorys_distro_compares_its_texts() {
+        let scratch = Path::new(r"C:\Users\me\AppData\Local\Temp\diffcode-7");
+        let wsl = || crate::wsl::parse(r"\\wsl.localhost\Ubuntu\home\me\app");
+        let folder = scratch_git_folder(scratch, wsl(), false);
+        assert_eq!(folder, PathBuf::from(r"\\wsl.localhost\Ubuntu\mnt\c\Users\me\AppData\Local\Temp\diffcode-7"));
+        assert_eq!(scratch_git_folder(scratch, wsl(), true), scratch);
+        assert_eq!(scratch_git_folder(scratch, None, false), scratch);
+        // A scratch folder the distro cannot reach stays where it is (git then fails, as it would have).
+        assert_eq!(scratch_git_folder(Path::new(r"\\server\temp"), wsl(), false), Path::new(r"\\server\temp"));
+    }
+
     #[test]
     fn computes_hunks_with_git() {
         if !git::is_available() {
             return;
         }
-        let hunks = compute_hunks(Some(b"a\nb\nc\n"), Some(b"a\nB\nc\nd\n"), false).unwrap();
+        let hunks = compute_hunks(Some(b"a\nb\nc\n"), Some(b"a\nB\nc\nd\n"), false, Path::new(".")).unwrap();
         assert_eq!(hunks, vec![Hunk::lines(1, 1, 1, 1), Hunk::lines(3, 0, 3, 1)]);
     }
 
@@ -1547,11 +1590,11 @@ mod tests {
         let expected = Some(vec![Hunk::lines(0, 1, 0, 2)]);
 
         let binary = settings("binary", "*.a binary\n", "");
-        assert_eq!(compute_hunks_with(Some(old), Some(new), false, &[("GIT_CONFIG_GLOBAL", &binary)]), expected);
+        assert_eq!(compute_hunks_with(Some(old), Some(new), false, Path::new("."), &[("GIT_CONFIG_GLOBAL", &binary)]), expected);
 
         // A textconv driver that turns everything into nothing would make any two files the same.
         let textconv = settings("textconv", "* diff=nothing\n", "[diff \"nothing\"]\n\ttextconv = true\n");
-        assert_eq!(compute_hunks_with(Some(old), Some(new), false, &[("GIT_CONFIG_GLOBAL", &textconv)]), expected);
+        assert_eq!(compute_hunks_with(Some(old), Some(new), false, Path::new("."), &[("GIT_CONFIG_GLOBAL", &textconv)]), expected);
     }
 
     #[test]

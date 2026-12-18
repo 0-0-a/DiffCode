@@ -8,7 +8,7 @@ use crate::layout::{self, Preset, Region, Solution};
 impl App {
     /// The parts this window can show now: the list and the terminals need a project to show.
     pub fn available_regions(&self) -> Vec<Region> {
-        let project = self.current_project().is_some() && !self.git_missing;
+        let project = self.current_project().is_some() && !self.needs_missing_git();
         Region::ALL
             .into_iter()
             .filter(|r| match r {
@@ -33,7 +33,7 @@ impl App {
     /// welcome or the notice, whatever its switch says; and a window never shows nothing.
     pub fn shown_regions(&self) -> Vec<Region> {
         let mut shown: Vec<Region> = self.available_regions().into_iter().filter(|r| self.is_on(*r)).collect();
-        if (self.git_missing || self.current_project().is_none() || shown.is_empty()) && !shown.contains(&Region::Viewer) {
+        if (self.needs_missing_git() || self.current_project().is_none() || shown.is_empty()) && !shown.contains(&Region::Viewer) {
             shown.push(Region::Viewer);
         }
         shown

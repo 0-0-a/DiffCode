@@ -1331,11 +1331,12 @@ impl Viewer {
         let version = editor.version();
         let base = editor.base.clone();
         let ignore_whitespace = editor.ignore_whitespace;
+        let near = self.request.as_ref().map(|r| r.root.clone()).unwrap_or_default();
         self.diff_generation += 1;
         let generation = self.diff_generation;
         self.jobs.spawn(
             move || {
-                let computed = base.as_ref().map(|b| diff::compute_hunks(Some(b), Some(&data), ignore_whitespace));
+                let computed = base.as_ref().map(|b| diff::compute_hunks(Some(b), Some(&data), ignore_whitespace, &near));
                 (computed, data, base)
             },
             move |viewer: &mut Viewer, (computed, data, base): (Option<Option<Vec<Hunk>>>, Vec<u8>, Option<Vec<u8>>)| {

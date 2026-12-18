@@ -87,6 +87,12 @@ pub fn is_available() -> bool {
     exe.is_absolute() && exe.is_file()
 }
 
+/// Whether working with the repository at `dir` takes git on this computer. Not for one inside WSL: the distro's own
+/// git does all of it, comparing texts too, so Git for Windows need not be installed (#112).
+pub fn needs_local_git(dir: &Path) -> bool {
+    wsl::location(dir).is_none()
+}
+
 fn locate_executable() -> PathBuf {
     for candidate in candidates() {
         if candidate.is_file() {

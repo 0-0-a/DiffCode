@@ -68,7 +68,7 @@ pub fn sidebar(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dy
     ui.hline(footer.x, footer.y, footer.w, t.hairline.alpha(0.5));
     sidebar_footer(app, ui, footer);
 
-    let shows_tree = app.current_project().is_some() && !app.git_missing;
+    let shows_tree = app.current_project().is_some() && !app.needs_missing_git();
     if tabs {
         // The tab's projects take the room they need, up to about a third, and scroll past that.
         let Some(key) = app.active_tab() else { return };
@@ -937,20 +937,25 @@ pub fn welcome(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, area: Re
     }
 }
 
-/// Shown instead of the panels when no Git is found.
-pub fn git_missing(app: &mut App, ui: &mut Ui, area: Rect) {
+/// Shown instead of a project's panels (or the welcome) when it needs Git and none is found. Repositories inside WSL
+/// work without it, with the distro's own git (#112): with WSL there, the page says so and offers to add one.
+pub fn git_missing(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, area: Rect) {
     let t = ui.theme;
+    let distros = app.wsl_distros.get_or_insert_with(|| platform.wsl_distros()).clone();
     let button_h = t.s(32.0);
-    let (glyph, y) = super::notice_layout(
-        ui,
-        area,
-        &l("DiffCode needs Git", "DiffCode 需要 Git"),
-        &l(
+    let link_h = if distros.is_empty() { 0.0 } else { t.s(14.0) + t.s(20.0) };
+    let detail = if distros.is_empty() {
+        l(
             "It uses Git for Windows. Install it from git-scm.com (the default options are fine), then check again.",
             "DiffCode 使用 Git for Windows。请从 git-scm.com 安装（默认选项即可），装好后再检查一次。",
-        ),
-        button_h,
-    );
+        )
+    } else {
+        l(
+            "Folders on Windows need Git for Windows: install it from git-scm.com (the default options are fine), then check again. Repositories inside WSL work without it, with the distro's own git.",
+            "Windows 里的文件夹要用 Git for Windows：请从 git-scm.com 安装（默认选项即可），装好后再检查一次。WSL 里的仓库不用装，用的是发行版自己的 git。",
+        )
+    };
+    let (glyph, y) = super::notice_layout(ui, area, &l("DiffCode needs Git", "DiffCode 需要 Git"), &detail, button_h + link_h);
     ui.icon(Icon::Cube, glyph.inset(t.s(4.0)), t.text3);
     let download = l("Download Git for Windows", "下载 Git for Windows");
     let again = l("Check Again", "重新检查");
@@ -963,6 +968,21 @@ pub fn git_missing(app: &mut App, ui: &mut Ui, area: Rect) {
     }
     if button(ui, Id::new("git-again"), Rect::new(x + w1 + gap, y, w2, button_h), &again, ButtonKind::Secondary, true).clicked {
         app.check_git_again();
+    }
+    // The picker opens on the default distro's files, which hold its repositories.
+    if let Some(distro) = distros.first() {
+        let link = l("Add a Repository in WSL…", "添加 WSL 里的仓库…");
+        let font = t.font(12.0);
+        let lw = ui.text_width(&link, font).ceil() + t.s(8.0);
+        let lr = Rect::new(area.center().x - lw / 2.0, y + button_h + t.s(14.0), lw, t.s(20.0));
+        let hit = ui.interact(Id::new("git-add-wsl"), lr);
+        if hit.hovered {
+            ui.round(lr, t.s(5.0), t.hover);
+        }
+        ui.label_with(lr, &link, font, t.accent, Align::Center, Overflow::Clip);
+        if hit.clicked {
+            app.present_add_wsl_project(distro);
+        }
     }
 }
 
