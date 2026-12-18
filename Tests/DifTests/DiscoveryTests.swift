@@ -114,6 +114,20 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(names(found), expected)
     }
 
+    /// #113: a window of a folder holding more repositories than a folder adds lists that many, and says some were
+    /// left out.
+    func testAFoldersWindowListsNoMoreThanAFolderAdds() {
+        let most = Git.discoveryLimit
+        let work = URL(fileURLWithPath: "/work")
+        let many = SingleRepository(folder: work, roots: (0...most).map { work.appendingPathComponent("svc-\($0)") }, inRepository: false)
+        XCTAssertEqual(many.listed.roots.count, most)
+        XCTAssertEqual(many.listed.roots.first?.lastPathComponent, "svc-0")
+        XCTAssertTrue(many.listed.cut)
+        let few = SingleRepository(folder: work, roots: [work.appendingPathComponent("app")], inRepository: false)
+        XCTAssertEqual(few.listed.roots.map(\.lastPathComponent), ["app"])
+        XCTAssertFalse(few.listed.cut)
+    }
+
     /// #113: a folder with more repositories than one adds gives the first ones, in name order, and says some were
     /// left out; none is said to be when they all fit.
     func testAFolderWithMoreRepositoriesThanOneAddsSaysSo() async throws {

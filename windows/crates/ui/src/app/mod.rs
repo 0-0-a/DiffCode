@@ -552,11 +552,16 @@ impl App {
         self.jobs.set_waker(waker.clone());
         self.terminals.set_waker(waker.clone());
         self.viewer.jobs.set_waker(waker);
-        // A window of one folder lists its repositories alone, and none of the project list.
-        let listed = match &self.single {
-            Some(single) => single.roots.clone(),
-            None => self.settings.projects.clone(),
+        // A window of one folder lists its repositories alone, and none of the project list; no more of them than a
+        // folder adds (#113), saying so when there were more.
+        let (listed, cut) = match &self.single {
+            Some(single) => single.listed(),
+            None => (self.settings.projects.clone(), false),
         };
+        if cut {
+            let most = git::DISCOVERY_LIMIT;
+            self.show_toast(lf!("Only the first {most} repositories are shown · one folder shows at most {most}", "只显示前 {most} 个仓库 · 一个文件夹最多显示 {most} 个"));
+        }
         for path in listed {
             // A repository on another computer (#13) is listed as it is; it says so if it cannot be reached.
             if path.is_dir() || crate::core::ssh::is_remote(&path) {

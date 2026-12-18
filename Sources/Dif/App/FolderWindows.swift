@@ -27,6 +27,12 @@ struct SingleRepository: Equatable {
         let roots = Git.nestedRepositories(in: folder, maxDepth: depth).filter { !inside || Git.isIndependentRepository($0) }
         return roots.isEmpty ? nil : SingleRepository(folder: folder, roots: roots, inRepository: false)
     }
+
+    /// The repositories the window lists: no more than a folder adds to the project list (#113), and whether some
+    /// were left out (the search goes one past, to tell).
+    var listed: (roots: [URL], cut: Bool) {
+        (Array(roots.prefix(Git.discoveryLimit)), roots.count > Git.discoveryLimit)
+    }
 }
 
 /// What a `diffcode://` link asks for, as the `diffcode` command makes them: `diffcode://main` the main window,

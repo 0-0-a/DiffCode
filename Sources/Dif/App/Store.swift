@@ -186,7 +186,12 @@ final class AppStore {
     /// later (git takes a while to find those).
     private func bootstrapSingle(_ single: SingleRepository) {
         let access = FolderAccess.shared
-        for root in single.roots {
+        let (roots, cut) = single.listed
+        if cut {
+            let most = Git.discoveryLimit
+            showToast(L("Only the first \(most) repositories are shown · one folder shows at most \(most)", "只显示前 \(most) 个仓库 · 一个文件夹最多显示 \(most) 个"))
+        }
+        for root in roots {
             let project = Project(url: root)
             // Asks for its folder when selected, as a project of the main window's would.
             project.needsAccess = !access.covers(root.path)

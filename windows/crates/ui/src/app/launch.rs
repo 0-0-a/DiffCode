@@ -58,6 +58,13 @@ impl SingleRepository {
         (!roots.is_empty()).then_some(SingleRepository { folder, roots, in_repository })
     }
 
+    /// The repositories the window lists: no more than a folder adds to the project list (#113), and whether some
+    /// were left out (the search goes one past, to tell).
+    pub fn listed(&self) -> (Vec<PathBuf>, bool) {
+        let most = git::DISCOVERY_LIMIT;
+        (self.roots.iter().take(most).cloned().collect(), self.roots.len() > most)
+    }
+
     /// What tells this window from another folder's: the repository the folder is in (as git names it, whichever of
     /// its folders the launch was in, and whatever link led there), or the folder itself.
     pub fn identity(&self) -> &Path {
@@ -151,6 +158,20 @@ fn is_within(path: &Path, folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window of a folder holding more repositories than a folder adds lists that many, and says some were left out
+    /// (#113).
+    #[test]
+    fn a_folders_window_lists_no_more_than_a_folder_adds() {
+        let most = git::DISCOVERY_LIMIT;
+        let base = PathBuf::from("/work");
+        let many = SingleRepository { folder: base.clone(), roots: (0..=most).map(|i| base.join(format!("svc-{i}"))).collect(), in_repository: false };
+        let (listed, cut) = many.listed();
+        assert_eq!((listed.len(), cut), (most, true));
+        assert_eq!(listed[0], base.join("svc-0"));
+        let few = SingleRepository { folder: base.clone(), roots: vec![base.join("app"), base.join("site")], in_repository: false };
+        assert_eq!(few.listed(), (vec![base.join("app"), base.join("site")], false));
+    }
 
     /// The main window and a repository's window are titled by what is shown; a window of a folder holding several
     /// repositories adds the folder, and one with nothing selected names what it opened, by its last component alone.
