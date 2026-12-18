@@ -90,6 +90,49 @@ fn default_mono(collection: Option<&IDWriteFontCollection>) -> &'static str {
     ["Cascadia Mono", "Consolas", "Courier New"].into_iter().find(|n| has_family(collection, n)).unwrap_or("Consolas")
 }
 
+/// Whether a family is a Nerd Font (`MesloLGM Nerd Font`, `… Nerd Font Mono`, the older `Hack NF`, `… NFM`) or one of
+/// Cascadia's Powerline cuts: the faces with the icons shell prompts such as oh-my-posh and Starship draw from the
+/// Private Use Area (#117), and the place in which to try them, if one. Mono cuts come first, as they keep an icon to
+/// the one cell the terminal gives it.
+fn icon_family_rank(name: &str) -> Option<u8> {
+    let lower = name.to_lowercase();
+    let last = lower.rsplit(' ').next().unwrap_or("");
+    if lower.contains("nerd font mono") || last == "nfm" {
+        Some(0)
+    } else if lower.contains("nerd font propo") || last == "nfp" {
+        Some(2)
+    } else if lower.contains("nerd font") || last == "nf" {
+        Some(1)
+    } else if lower == "cascadia mono pl" || lower == "cascadia code pl" {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+/// The installed families with those icons, in the order to try them. No system font has them, so without these
+/// the icons come out as boxes even when the user has a Nerd Font installed.
+fn icon_families(collection: Option<&IDWriteFontCollection>) -> Vec<String> {
+    let Some(collection) = collection else { return Vec::new() };
+    let mut names = Vec::new();
+    unsafe {
+        for i in 0..collection.GetFontFamilyCount() {
+            let Ok(family) = collection.GetFontFamily(i) else { continue };
+            if let Some(name) = family.GetFamilyNames().ok().and_then(|n| english_name(&n)) {
+                names.push(name);
+            }
+        }
+    }
+    ordered_icon_families(names)
+}
+
+fn ordered_icon_families(names: Vec<String>) -> Vec<String> {
+    let mut found: Vec<(u8, String)> = names.into_iter().filter_map(|n| icon_family_rank(&n).map(|r| (r, n))).collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    found.dedup_by(|a, b| a.1 == b.1);
+    found.into_iter().map(|(_, n)| n).collect()
+}
+
 /// The default monospace face, and the installed families whose regular face is monospaced, by name, for the font
 /// settings.
 pub fn monospace_families() -> (String, Vec<String>) {
@@ -177,7 +220,7 @@ impl DxBackend {
             dwrite.GetSystemFontCollection(&mut collection, false)?;
             let ui_family = if has_family(collection.as_ref(), "Segoe UI Variable Text") { "Segoe UI Variable Text" } else { "Segoe UI" };
             let mono = default_mono(collection.as_ref());
-            let fallback = Self::make_fallback(&dwrite).ok();
+            let fallback = Self::make_fallback(&dwrite, &icon_families(collection.as_ref())).ok();
             Ok(DxBackend {
                 d2d,
                 dwrite,
@@ -197,8 +240,9 @@ impl DxBackend {
         }
     }
 
-    /// Han, kana and Hangul in Microsoft YaHei UI, so Chinese never falls into a Japanese face; then the system's.
-    fn make_fallback(dwrite: &IDWriteFactory) -> windows::core::Result<IDWriteFontFallback> {
+    /// Han, kana and Hangul in Microsoft YaHei UI, so Chinese never falls into a Japanese face; the Private Use Area
+    /// in the installed Nerd Fonts, `icons` (#117); then the system's.
+    fn make_fallback(dwrite: &IDWriteFactory, icons: &[String]) -> windows::core::Result<IDWriteFontFallback> {
         unsafe {
             let f2: IDWriteFactory2 = dwrite.cast()?;
             let builder = f2.CreateFontFallbackBuilder()?;
@@ -216,6 +260,16 @@ impl DxBackend {
             let yahei = wide("Microsoft YaHei UI");
             let names = [yahei.as_ptr()];
             builder.AddMapping(&ranges, &names, None, PCWSTR::null(), PCWSTR::null(), 1.0)?;
+            if !icons.is_empty() {
+                let private = [
+                    DWRITE_UNICODE_RANGE { first: 0xE000, last: 0xF8FF },
+                    DWRITE_UNICODE_RANGE { first: 0xF0000, last: 0xFFFFD },
+                    DWRITE_UNICODE_RANGE { first: 0x100000, last: 0x10FFFD },
+                ];
+                let families: Vec<Vec<u16>> = icons.iter().map(|n| wide(n)).collect();
+                let names: Vec<*const u16> = families.iter().map(|f| f.as_ptr()).collect();
+                builder.AddMapping(&private, &names, None, PCWSTR::null(), PCWSTR::null(), 1.0)?;
+            }
             builder.AddMappings(&f2.GetSystemFontFallback()?)?;
             builder.CreateFontFallback()
         }
@@ -1058,5 +1112,15 @@ mod tests {
     #[test]
     fn clusters_are_where_the_carets_are() {
         crate::check_clusters(&super::DxBackend::new().expect("DirectWrite"));
+    }
+
+    #[test]
+    fn nerd_fonts_draw_the_prompt_icons_mono_cuts_first() {
+        let installed = ["Segoe UI", "MesloLGM Nerd Font", "Cascadia Mono PL", "Hack NF", "MesloLGM Nerd Font Mono", "CaskaydiaCove NFM",
+            "MesloLGM Nerd Font Propo", "Symbols Nerd Font Mono", "Cascadia Mono", "Consolas", "Nerdy Sans", "Info NFT"];
+        let order = super::ordered_icon_families(installed.iter().map(|s| s.to_string()).collect());
+        assert_eq!(order, ["CaskaydiaCove NFM", "MesloLGM Nerd Font Mono", "Symbols Nerd Font Mono", "Hack NF", "MesloLGM Nerd Font",
+            "MesloLGM Nerd Font Propo", "Cascadia Mono PL"]);
+        assert!(super::ordered_icon_families(vec!["Consolas".into(), "Cascadia Mono".into()]).is_empty());
     }
 }

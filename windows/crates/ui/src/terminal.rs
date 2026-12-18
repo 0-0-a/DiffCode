@@ -880,9 +880,32 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// A character from the Private Use Area: the icons shell prompts such as oh-my-posh and Starship draw from Nerd
+/// Fonts (#117).
+pub fn is_icon(c: char) -> bool {
+    matches!(c as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+}
+
+/// The size to draw an icon `width` wide at `size` in, so it fits `room`; `None` when it fits as it is. Some Nerd
+/// Font cuts are wider than the terminal's cells (Symbols Nerd Font Mono's icons are a square em): left as they are,
+/// they would cover the next character.
+pub fn fitted_icon_size(size: f32, width: f32, room: f32) -> Option<f32> {
+    (width > room + 0.5 && width > 0.0).then(|| ((size * room / width) * 4.0).floor() / 4.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nerd_font_icon_wider_than_its_room_is_drawn_smaller() {
+        assert!(is_icon('\u{E0B0}') && is_icon('\u{F418}') && is_icon('\u{F0A1}') && is_icon('\u{F0001}'));
+        assert!(!is_icon('A') && !is_icon('中') && !is_icon('→') && !is_icon('😀'));
+        // A square-em icon at 13 pt in one 7.6-wide cell, then with the blank after it as well.
+        assert_eq!(fitted_icon_size(13.0, 13.0, 7.6), Some(7.5));
+        assert_eq!(fitted_icon_size(13.0, 13.0, 15.2), None);
+        assert_eq!(fitted_icon_size(13.0, 7.8, 7.6), None);
+    }
 
     #[test]
     fn a_terminal_for_a_folder_on_another_computer_logs_in_there() {

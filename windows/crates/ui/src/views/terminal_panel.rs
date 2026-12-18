@@ -17,8 +17,8 @@ use crate::input::{Event, Key, Modifiers, MouseButton};
 use crate::paint::{ColorRun, CursorIcon, Font, Overflow, TextRequest, TextStyle, Weight};
 use crate::platform::Platform;
 use crate::terminal::{
-    key_bytes, mouse_report, mix, same_dir, Column, CursorShape, Dimensions, Flags, GridPoint, Line, Palette, Scroll,
-    Selection, SelectionType, SessionId, Side, TermMode,
+    fitted_icon_size, is_icon, key_bytes, mouse_report, mix, same_dir, Column, CursorShape, Dimensions, Flags, GridPoint,
+    Line, Palette, Scroll, Selection, SelectionType, SessionId, Side, TermMode,
 };
 use crate::ui::{Align, Id, Ui};
 use crate::widgets::{icon_button, vscrollbar};
@@ -758,14 +758,24 @@ fn pane_body(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, body: Rect
     };
     for (row, data) in screen.rows.iter().enumerate() {
         let y = y_of(row);
-        for run in &data.texts {
-            let request = TextRequest {
+        for (i, run) in data.texts.iter().enumerate() {
+            let request = |font: Font| TextRequest {
                 text: run.text.as_str().into(),
-                style: TextStyle::new(run_font(run.bold, run.italic)),
+                style: TextStyle::new(font),
                 runs: run.colors.clone(),
                 bold_ranges: Vec::new(),
             };
-            let layout = ui.layout(request);
+            let font = run_font(run.bold, run.italic);
+            let mut layout = ui.layout(request(font));
+            // An icon wider than its cell is made small enough for it, or for two when a blank follows, as kitty
+            // does, so it covers no text (#117).
+            if run.single && run.text.chars().next().is_some_and(is_icon) {
+                let blank_after = data.texts.get(i + 1).is_none_or(|next| next.column > run.column + 1);
+                let room = cell.w * if blank_after { 2.0 } else { 1.0 };
+                if let Some(size) = fitted_icon_size(font.size, layout.size().w, room) {
+                    layout = ui.layout(request(font.size(size)));
+                }
+            }
             let h = layout.size().h;
             ui.painter.text(layout.as_ref(), Point::new(x_of(run.column), y + ((cell.h - h) / 2.0).round()), foreground);
         }
