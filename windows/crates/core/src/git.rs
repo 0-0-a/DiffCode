@@ -93,6 +93,116 @@ pub fn needs_local_git(dir: &Path) -> bool {
     wsl::location(dir).is_none()
 }
 
+/// A git built for MSYS2 or Cygwin rather than Git for Windows (#118): MSYS2's `pacman -S git` puts one in
+/// `C:\msys64\usr\bin`. It is a POSIX program. It prints paths as its POSIX layer has them (`/c/work/app`, where Git
+/// for Windows prints `C:/work/app`), and its runtime reads the command line a Windows program hands it the way a shell
+/// would: unquoted, `main^{commit}` arrived as `main^commit`, `stash@{0}` as `stash@0`, `{a,b}` as two arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PosixGit {
+    /// The folder that is `/` to it: `C:\msys64`.
+    root: PathBuf,
+    /// Where it has the drives: `/c/…` in MSYS2, `/cygdrive/c/…` in Cygwin.
+    drives: &'static str,
+}
+
+impl PosixGit {
+    /// The git at `exe`, when it sits beside the runtime of MSYS2 (`msys-2.0.dll`) or Cygwin (`cygwin1.dll`). Git for
+    /// Windows' own git.exe is a native program: its MSYS2 runtime is only for the shell and the tools in `usr\bin`.
+    pub fn of(exe: &Path) -> Option<PosixGit> {
+        let bin = exe.parent().filter(|_| exe.is_absolute())?;
+        let drives = if bin.join("msys-2.0.dll").is_file() {
+            "/"
+        } else if bin.join("cygwin1.dll").is_file() {
+            "/cygdrive/"
+        } else {
+            return None;
+        };
+        // Its `/usr/bin` (MSYS2) or `/bin` (Cygwin, whose /usr/bin is the same folder).
+        let names: Vec<String> = bin.components().rev().take(2).map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+        let up = match names.as_slice() {
+            [bin, usr] if bin == "bin" && usr == "usr" => 2,
+            [bin, ..] if bin == "bin" => 1,
+            _ => 0,
+        };
+        Some(PosixGit { root: bin.ancestors().nth(up).unwrap_or(bin).to_path_buf(), drives })
+    }
+
+    /// A path it printed, as Windows has it: `/c/work/app` is `C:\work\app`, `/home/me/app` is in its root
+    /// (`C:\msys64\home\me\app`), `//server/share/app` is `\\server\share\app`. A relative one just gets backslashes.
+    pub fn windows_path(&self, p: &str) -> PathBuf {
+        let native = |s: &str| s.replace('/', "\\");
+        if let Some(unc) = p.strip_prefix("//") {
+            return PathBuf::from(format!(r"\\{}", native(unc)));
+        }
+        for prefix in [self.drives, "/cygdrive/"] {
+            let Some(rest) = p.strip_prefix(prefix) else { continue };
+            let mut chars = rest.chars();
+            if let Some(letter) = chars.next().filter(char::is_ascii_alphabetic) {
+                let after = chars.as_str();
+                if after.is_empty() || after.starts_with('/') {
+                    return PathBuf::from(format!("{}:\\{}", letter.to_ascii_uppercase(), native(after.trim_start_matches('/'))));
+                }
+            }
+        }
+        match p.strip_prefix('/') {
+            Some(inside) => self.root.join(native(inside)),
+            None => PathBuf::from(native(p)),
+        }
+    }
+
+    /// One argument as its runtime takes it, whole and as it is: in double quotes, with a backslash before each `\` and
+    /// `"` in it. Measured on Windows 11 with MSYS2's git 2.56: right for braces, wildcards, quotes, `~`, `@…`, spaces,
+    /// Windows paths (a trailing backslash too) and UNC paths, where Rust's own quoting got 8 of 28 such arguments wrong.
+    pub fn quoted(argument: &str) -> String {
+        let mut quoted = String::with_capacity(argument.len() + 2);
+        quoted.push('"');
+        for c in argument.chars() {
+            if c == '\\' || c == '"' {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        quoted
+    }
+}
+
+/// The git DiffCode runs here, when it is one for MSYS2 or Cygwin (#118); looked at again when git is looked for again.
+pub fn posix_git() -> Option<PosixGit> {
+    if !cfg!(windows) {
+        return None;
+    }
+    static SEEN: Mutex<Option<(PathBuf, Option<PosixGit>)>> = Mutex::new(None);
+    let exe = executable();
+    let mut seen = SEEN.lock().unwrap();
+    match seen.as_ref() {
+        Some((at, posix)) if *at == exe => posix.clone(),
+        _ => {
+            let posix = PosixGit::of(&exe);
+            *seen = Some((exe, posix.clone()));
+            posix
+        }
+    }
+}
+
+/// Git's arguments, for git on this computer: an MSYS2 or Cygwin one gets each in quotes (`PosixGit::quoted`).
+#[cfg(windows)]
+fn add_git_args(c: &mut Command, args: impl IntoIterator<Item = String>, posix: bool) {
+    use std::os::windows::process::CommandExt;
+    for a in args {
+        if posix {
+            c.raw_arg(PosixGit::quoted(&a));
+        } else {
+            c.arg(a);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn add_git_args(c: &mut Command, args: impl IntoIterator<Item = String>, _posix: bool) {
+    c.args(args);
+}
+
 fn locate_executable() -> PathBuf {
     for candidate in candidates() {
         if candidate.is_file() {
@@ -307,7 +417,9 @@ impl Cmd {
                 let git = executable();
                 let mut c = Command::new(&git);
                 let proxy = crate::proxy::git_args(&self.dir, &git, base_environment(), &self.args);
-                c.args(BASE_ARGS).args(proxy).args(&self.args).current_dir(&self.dir);
+                let args = BASE_ARGS.iter().map(|a| a.to_string()).chain(proxy).chain(self.args.iter().cloned());
+                add_git_args(&mut c, args, posix_git().is_some());
+                c.current_dir(&self.dir);
                 c
             }
         };
@@ -554,8 +666,8 @@ pub fn normalize_git_path(p: &str) -> String {
 }
 
 /// A path git printed when run in `dir`, as a native path: for a repository inside WSL, git spoke from inside the
-/// distro (`/home/me/app`), so it is put back on the share (`\\wsl.localhost\Ubuntu\home\me\app`).
-/// For a repository on another computer, a path on that computer.
+/// distro (`/home/me/app`), so it is put back on the share (`\\wsl.localhost\Ubuntu\home\me\app`); MSYS2's git spoke
+/// from its POSIX layer (`/c/work/app`, #118). For a repository on another computer, a path on that computer.
 pub fn path_from_git(dir: &Path, p: &str) -> PathBuf {
     if let Some(at) = ssh::location(dir) {
         // `/srv/app` on a Unix computer, `E:/work/app` on a Windows one: both are paths there.
@@ -563,6 +675,7 @@ pub fn path_from_git(dir: &Path, p: &str) -> PathBuf {
     }
     match wsl::location(dir) {
         Some(at) if p.starts_with('/') => at.windows_path(p),
+        None if p.starts_with('/') => posix_git().map_or_else(|| PathBuf::from(normalize_git_path(p)), |git| git.windows_path(p)),
         _ => PathBuf::from(normalize_git_path(p)),
     }
 }
@@ -1686,6 +1799,63 @@ pub fn parse_grep_record(record: &[u8]) -> Option<GrepHit> {
 
 #[cfg(test)]
 mod tests {
+
+    /// MSYS2's git (#118): known by the runtime beside it, its root two folders up from `usr\bin` (Cygwin's one up from
+    /// `bin`); Git for Windows' git.exe has no runtime beside it.
+    #[test]
+    fn msys2_and_cygwin_gits_are_told_from_git_for_windows() {
+        use super::PosixGit;
+        let dir = tempfile::tempdir().unwrap();
+        let make = |bin: &str, runtime: Option<&str>| {
+            let bin = dir.path().join(bin);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("git.exe"), "").unwrap();
+            if let Some(runtime) = runtime {
+                std::fs::write(bin.join(runtime), "").unwrap();
+            }
+            bin.join("git.exe")
+        };
+        let msys = PosixGit::of(&make("msys64/usr/bin", Some("msys-2.0.dll"))).expect("MSYS2's git");
+        assert_eq!(msys.root, dir.path().join("msys64"));
+        assert_eq!(msys.drives, "/");
+        let cygwin = PosixGit::of(&make("cygwin64/bin", Some("cygwin1.dll"))).expect("Cygwin's git");
+        assert_eq!((cygwin.root, cygwin.drives), (dir.path().join("cygwin64"), "/cygdrive/"));
+        assert_eq!(PosixGit::of(&make("Git/cmd", None)), None);
+        assert_eq!(PosixGit::of(&make("Git/mingw64/bin", None)), None);
+        assert_eq!(PosixGit::of(Path::new("git.exe")), None, "not found, left to the PATH");
+    }
+
+    /// What it prints is put as Windows has it (#118): drives, its own folders, UNC shares; relative paths only get
+    /// native separators.
+    #[test]
+    fn paths_msys2_git_prints_are_put_as_windows_has_them() {
+        use super::PosixGit;
+        let msys = PosixGit { root: PathBuf::from(r"C:\msys64"), drives: "/" };
+        assert_eq!(msys.windows_path("/d/Dev/uitest/repo"), PathBuf::from(r"D:\Dev\uitest\repo"));
+        assert_eq!(msys.windows_path("/c"), PathBuf::from(r"C:\"));
+        assert_eq!(msys.windows_path("/c/"), PathBuf::from(r"C:\"));
+        assert_eq!(msys.windows_path("/d/Dev/repo/.git/worktrees/wt/index"), PathBuf::from(r"D:\Dev\repo\.git\worktrees\wt\index"));
+        assert_eq!(msys.windows_path("/cygdrive/e/work"), PathBuf::from(r"E:\work"));
+        assert_eq!(msys.windows_path("/home/me/app"), Path::new(r"C:\msys64").join(r"home\me\app"));
+        assert_eq!(msys.windows_path("/tmp"), Path::new(r"C:\msys64").join("tmp"));
+        assert_eq!(msys.windows_path("//server/share/app"), PathBuf::from(r"\\server\share\app"));
+        assert_eq!(msys.windows_path(".git/index"), PathBuf::from(r".git\index"));
+        let cygwin = PosixGit { root: PathBuf::from(r"C:\cygwin64"), drives: "/cygdrive/" };
+        assert_eq!(cygwin.windows_path("/cygdrive/c/work/app"), PathBuf::from(r"C:\work\app"));
+        assert_eq!(cygwin.windows_path("/c/work"), Path::new(r"C:\cygwin64").join(r"c\work"), "a folder named c in its root");
+    }
+
+    /// Each argument in double quotes, `\` and `"` escaped: what MSYS2's runtime took as it is in every case measured.
+    #[test]
+    fn arguments_for_msys2_git_are_quoted_as_its_runtime_reads_them() {
+        use super::PosixGit;
+        assert_eq!(PosixGit::quoted("main^{commit}"), r#""main^{commit}""#);
+        assert_eq!(PosixGit::quoted(""), r#""""#);
+        assert_eq!(PosixGit::quoted(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(PosixGit::quoted(r"C:\dir with space\"), r#""C:\\dir with space\\""#);
+        assert_eq!(PosixGit::quoted(r"\\server\share"), r#""\\\\server\\share""#);
+        assert_eq!(PosixGit::quoted("\u{4e2d}\u{6587} it's"), "\"\u{4e2d}\u{6587} it's\"");
+    }
 
     /// main: Initial import, Add billing, Fix crash; feature (checked out) forked after the first with Add login,
     /// Polish login (#37).

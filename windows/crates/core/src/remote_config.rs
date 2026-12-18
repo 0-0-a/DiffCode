@@ -315,10 +315,11 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    /// Through DiffCode's own git runs: an MSYS2 git would read `main@{upstream}` as `main@upstream` otherwise (#118).
     fn output(root: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git").args(args).current_dir(root).output().unwrap();
-        assert!(out.status.success(), "git {args:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        let out = git::cmd(root, args.iter().copied()).run_string();
+        assert!(out.is_ok(), "git {args:?}: {out:?}");
+        out.unwrap_or_default().trim().to_string()
     }
 
     fn config(root: &Path, key: &str) -> Option<String> {
