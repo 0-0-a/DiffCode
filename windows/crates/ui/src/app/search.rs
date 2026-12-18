@@ -417,6 +417,8 @@ pub struct FindInPath {
     files: HashSet<(ProjectId, String)>,
     preview_key: Option<(ProjectId, String)>,
     preview_generation: u64,
+    /// The project the results on screen were searched in (None: every project).
+    searched_project: Option<ProjectId>,
 }
 
 impl Default for FindInPath {
@@ -444,6 +446,7 @@ impl Default for FindInPath {
             files: HashSet::new(),
             preview_key: None,
             preview_generation: 0,
+            searched_project: None,
         }
     }
 }
@@ -487,12 +490,15 @@ impl App {
     pub fn show_find_in_path(&mut self) {
         // The selection in the viewer, if one line of it, seeds the query.
         let seed = self.viewer.canvas.selected_text().filter(|s| !s.contains('\n') && !s.trim().is_empty());
+        let current = self.current_project().map(|p| p.id);
         let f = &mut self.find_in_path;
         if let Some(seed) = &seed {
             f.field.set_text(seed);
         }
         f.field.select_all();
-        let research = seed.is_some() || (f.hits.is_empty() && !f.field.text.is_empty());
+        // Results from another project are searched again in this one: opening one would switch projects.
+        let stale = !f.all_projects && f.searched_project != current;
+        let research = seed.is_some() || (!f.field.text.is_empty() && (f.hits.is_empty() || stale));
         self.present(Popup::FindInPath);
         self.focus_request = Some(super::ids::popup_field());
         if research {
@@ -538,6 +544,8 @@ impl App {
         } else {
             self.current_project().map(|p| (p.id, p.url.clone())).into_iter().collect()
         };
+        self.find_in_path.searched_project =
+            if self.find_in_path.all_projects { None } else { self.current_project().map(|p| p.id) };
         let options = self.find_in_path.options.clone();
         let cancel = CancelToken::new();
         self.find_in_path.cancel = Some(cancel.clone());
@@ -713,5 +721,80 @@ mod tests {
         assert_eq!(found, Some(4..7));
         let plain = matcher("a.b", &GrepOptions { case_sensitive: true, ..Default::default() }).unwrap();
         assert!(plain.find("axb").is_none());
+    }
+
+    fn git(root: &std::path::Path, args: &[&str]) {
+        assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success(), "git {args:?}");
+    }
+
+    /// Runs what finished in the background until the search is done.
+    fn finish(app: &mut App) {
+        for _ in 0..300 {
+            app.tick();
+            app.drain_events();
+            if !app.find_in_path.is_searching {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the search never finished");
+    }
+
+    fn found(app: &App) -> Vec<(ProjectId, String)> {
+        let mut out: Vec<(ProjectId, String)> = app.find_in_path.hits.iter().map(|h| (h.project, h.path.clone())).collect();
+        out.sort();
+        out
+    }
+
+    /// Find in Files opened again in another project searches that project: the results left from the last one would
+    /// switch back to it when opened.
+    #[test]
+    fn opening_the_search_in_another_project_searches_that_project() {
+        use crate::app::project::Project;
+        use crate::app::settings::Settings;
+        let dir = tempfile::tempdir().unwrap();
+        let mut projects = Vec::new();
+        for (id, name) in [(1, "alpha"), (2, "beta")] {
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(&root).unwrap();
+            git(&root, &["init", "-q", "-b", "main"]);
+            git(&root, &["config", "user.name", "Test Author"]);
+            git(&root, &["config", "user.email", "test@example.com"]);
+            git(&root, &["config", "commit.gpgsign", "false"]);
+            std::fs::write(root.join(format!("{name}.kt")), format!("val widgetCount = 3 // {name}\n")).unwrap();
+            git(&root, &["add", "-A"]);
+            git(&root, &["commit", "-q", "-m", "first"]);
+            projects.push(Project::new(id, root));
+        }
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        app.projects = projects;
+        app.next_project_id = 3;
+
+        app.selected = Some(1);
+        app.find_in_path.field.set_text("widgetCount");
+        app.search_in_files();
+        finish(&mut app);
+        assert_eq!(found(&app), vec![(1, "alpha.kt".to_string())]);
+
+        // Opened again in the same project: the results stay as they are.
+        app.show_find_in_path();
+        assert!(!app.find_in_path.is_searching);
+        assert_eq!(found(&app), vec![(1, "alpha.kt".to_string())]);
+
+        // Opened again in another project with the same words: that project's results.
+        app.selected = Some(2);
+        app.show_find_in_path();
+        finish(&mut app);
+        assert_eq!(found(&app), vec![(2, "beta.kt".to_string())]);
+
+        // Every project: results from both, kept when the project on screen changes.
+        app.find_in_path.all_projects = true;
+        app.search_in_files();
+        finish(&mut app);
+        assert_eq!(found(&app), vec![(1, "alpha.kt".to_string()), (2, "beta.kt".to_string())]);
+        app.selected = Some(1);
+        app.show_find_in_path();
+        assert!(!app.find_in_path.is_searching);
+        assert_eq!(found(&app).len(), 2);
     }
 }

@@ -333,6 +333,11 @@ enum DebugHooks {
             store.showFindInPath()
             store.finder.query = argument
             store.finder.search()
+        case "findstate":
+            // The project on screen, and the projects the Find in Files results come from.
+            let owners = Set(store.finder.hits.map(\.projectID)).compactMap { store.project($0)?.name }.sorted()
+            FileHandle.standardError.write(Data(("findstate: current=\(store.currentProject?.name ?? "-") popup=\(String(describing: store.popup)) "
+                + "query=\(store.finder.query) hits=\(store.finder.hits.count) from=\(owners.joined(separator: ","))\n").utf8))
         case "quick":
             store.showQuickOpen(.files)
             store.quickOpen.query = argument

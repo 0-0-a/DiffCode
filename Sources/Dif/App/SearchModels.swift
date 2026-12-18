@@ -297,11 +297,15 @@ final class FindInPathModel {
     /// Files with results in the search under way (projects can share relative paths, hence the project prefix).
     @ObservationIgnored private var searchFiles: Set<String> = []
     @ObservationIgnored private var previewKey = ""
+    /// The project the results on screen were searched in (nil: every project).
+    @ObservationIgnored private(set) var searchedProjectID: UUID?
 
     func prepare(seed: String?) {
         if let seed { query = seed }
         focusToken += 1
-        if seed != nil || (hits.isEmpty && !query.isEmpty) { search() }
+        // Results from another project are searched again in this one: opening one would switch projects.
+        let stale = !allProjects && searchedProjectID != store?.currentProject?.id
+        if seed != nil || (!query.isEmpty && (hits.isEmpty || stale)) { search() }
     }
 
     func queryChanged() {
@@ -333,6 +337,7 @@ final class FindInPathModel {
             return
         }
         let targets = allProjects ? store.projects : [store.currentProject].compactMap { $0 }
+        searchedProjectID = allProjects ? nil : store.currentProject?.id
         let options = self.options
         let highlighter = Self.matcher(pattern: pattern, options: options)
         isSearching = true
