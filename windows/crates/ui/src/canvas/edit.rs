@@ -482,7 +482,7 @@ impl CodeCanvas {
         if self.mode() != Mode::SideBySide || anchor_line >= self.lines().len() {
             return;
         }
-        if self.wraps_lines || self.folds_unchanged {
+        if self.wraps_lines || self.folding() {
             // Where the line went depends on how the edited lines break and fold: once that is found again.
             self.wrap_anchor = Some((anchor_line, before));
             return;
@@ -519,6 +519,21 @@ impl CodeCanvas {
             }
             self.wrap.needs_layout = true;
         }
+        // Blocks of code are found again in the new text; those folded by hand move with the lines around them (#114).
+        self.block_cache[Side::Right as usize] = Default::default();
+        if !self.folded_blocks.is_empty() {
+            self.folded_blocks = std::mem::take(&mut self.folded_blocks)
+                .into_iter()
+                .filter_map(|key| {
+                    if key.side != Side::Right {
+                        return Some(key);
+                    }
+                    let line = outcomes.iter().fold(key.header..key.header + 1, |line, outcome| super::fold::shift(&line, &outcome.raw));
+                    (!line.is_empty()).then_some(crate::core::code_blocks::BlockKey { side: Side::Right, header: line.start })
+                })
+                .collect();
+            self.wrap.needs_layout = true;
+        }
         self.edit_count += 1;
         self.rebuild_hunk_rows();
         self.clamp_scroll();
@@ -548,7 +563,7 @@ impl CodeCanvas {
             self.selection = Some(TextSel { pane: Side::Right, anchor: self.row_position(c.anchor), head: self.row_position(c.head) });
         }
         self.clamp_scroll();
-        if self.wraps_lines || self.folds_unchanged {
+        if self.wraps_lines || self.folding() {
             self.wrap_anchor = Some((anchor_line, before));
             return;
         }

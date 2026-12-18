@@ -283,6 +283,19 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         .key(Char('m'), CTRL_SHIFT),
         Command::new("view.wrap", l("Soft-Wrap Lines", "自动换行"), Icon::TextWrap, View, |a| a.toggle_wrap()),
         Command::new("view.fold", l("Collapse Unchanged Lines", "折叠未变更的行"), Icon::ArrowMinimizeVertical, View, |a| a.toggle_folding()),
+        // Blocks of code (#114), with the IDE's keys. Where Shift+= types "+" and Shift+- "_" (Linux), those come too,
+        // and so does the keypad's plus.
+        Command::new("view.foldBlock", l("Collapse Block", "折叠代码块"), Icon::ChevronRight, View, |a| a.viewer.canvas.fold_block_at_caret())
+            .key(Char('-'), CTRL),
+        Command::new("view.unfoldBlock", l("Expand Block", "展开代码块"), Icon::ChevronDown, View, |a| a.viewer.canvas.unfold_block_at_caret())
+            .key(Char('='), CTRL)
+            .also(Char('+'), CTRL),
+        Command::new("view.foldAll", l("Collapse All Blocks", "全部折叠"), Icon::ChevronRight, View, |a| a.viewer.canvas.fold_all_blocks())
+            .key(Char('-'), CTRL_SHIFT)
+            .also(Char('_'), CTRL_SHIFT),
+        Command::new("view.unfoldAll", l("Expand All Blocks", "全部展开"), Icon::ChevronDown, View, |a| a.viewer.canvas.unfold_all_blocks())
+            .key(Char('='), CTRL_SHIFT)
+            .also(Char('+'), CTRL_SHIFT),
         Command::new("view.flat", l("Toggle Tree / Flat List", "切换 目录树 / 平铺列表"), Icon::List, View, |a| {
             a.settings.flat_list = !a.settings.flat_list;
             a.settings.save();
@@ -443,6 +456,10 @@ fn ready(app: &App, id: &str) -> bool {
     match id {
         "nav.nextTab" | "nav.prevTab" => app.uses_tabs(),
         "view.closeFile" => app.viewer.request.is_some(),
+        // Code folds where code shows: not in Markdown shown only as it reads.
+        "view.foldBlock" | "view.unfoldBlock" | "view.foldAll" | "view.unfoldAll" => {
+            app.viewer.canvas.can_fold_code() && app.viewer.markdown_mode != Some(crate::markdown::MarkdownMode::Rendered)
+        }
         _ => true,
     }
 }

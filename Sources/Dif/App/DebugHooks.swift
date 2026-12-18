@@ -924,6 +924,36 @@ enum DebugHooks {
                     type == .leftMouseDown ? canvas.handleMouseDown(event) : canvas.handleMouseUp(event)
                 }
             }
+        case "blockclick", "blockhover":
+            // "blockclick:12" clicks the arrow of the block that starts on line 12 (1-based) of the right side, as the
+            // canvas's mouse handling gets it; "blockclick:12:left" on the left; "blockhover:…" moves the pointer there (#114).
+            let halves = argument.split(separator: ":")
+            let side: Side = halves.count > 1 && halves[1] == "left" ? .left : .right
+            guard let window = store.window, let canvas = store.viewer.container?.canvas, let line = halves.first.flatMap({ Int($0) }),
+                  let point = canvas.arrowPoint(line: line - 1, side: side) else {
+                FileHandle.standardError.write(Data("\(parts[0]): no arrow in view\n".utf8))
+                break
+            }
+            let location = canvas.convert(point, to: nil)
+            let types: [NSEvent.EventType] = parts[0] == "blockclick" ? [.leftMouseDown, .leftMouseUp] : [.mouseMoved]
+            for type in types {
+                if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1,
+                                                  pressure: type == .mouseMoved ? 0 : 1) {
+                    switch type {
+                    case .leftMouseDown: canvas.handleMouseDown(event)
+                    case .leftMouseUp: canvas.handleMouseUp(event)
+                    default: canvas.handleMouseMoved(event)
+                    }
+                }
+            }
+        case "blockstate":
+            let canvas = store.viewer.container?.canvas
+            let folds = canvas?.folds.map { "\($0.lines.lowerBound + 1)-\($0.lines.upperBound)\($0.change.map { ":\($0)" } ?? "")" }.joined(separator: " ") ?? "-"
+            let blocks = canvas?.foldedBlocks.sorted { ($0.side.rawValue, $0.header) < ($1.side.rawValue, $1.header) }
+                .map { "\($0.side == .left ? "L" : "R")\($0.header + 1)" }.joined(separator: " ") ?? "-"
+            let bars = (0..<(canvas?.folds.count ?? 0)).compactMap { i in canvas?.foldBarRect(i).map { "\(i)@\(Int($0.minY))" } }
+            FileHandle.standardError.write(Data("blocks: folded=[\(blocks)] folds=[\(folds)] bars=\(bars) caret=\(canvas?.editSelection.map { "\($0.head.row + 1):\($0.head.column)" } ?? "-")\n".utf8))
         // Git graph
         case "graph": store.toggleGitGraph()
         case "graphshow": if store.popup != .gitGraph { store.toggleGitGraph() } // opens it unless it is open already
@@ -1729,7 +1759,7 @@ enum DebugHooks {
             "pageup": (116, "\u{F72C}", "\u{F72C}"), "pagedown": (121, "\u{F72D}", "\u{F72D}"),
             "delete": (51, "\u{7F}", "\u{7F}"), "fwddelete": (117, "\u{F728}", "\u{F728}"),
             "h": (4, "h", "H"), "j": (38, "j", "J"), "p": (35, "p", "P"), "q": (12, "q", "Q"), "u": (32, "u", "U"),
-            "x": (7, "x", "X"), "y": (16, "y", "Y"),
+            "x": (7, "x", "X"), "y": (16, "y", "Y"), "-": (27, "-", "_"), "=": (24, "=", "+"),
         ]
         var flags: NSEvent.ModifierFlags = []
         var name = ""

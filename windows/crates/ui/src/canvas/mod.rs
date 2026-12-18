@@ -18,6 +18,7 @@ pub mod overscroll;
 mod wrap;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -25,6 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::annotations::{AnnotationEntry, LineAnnotations};
+use crate::core::code_blocks::{self, BlockKey, CodeBlock};
 use crate::core::diff::{Content, DiffDocument, HunkKind, RowKind, Side};
 use crate::core::editor_session::EditorSession;
 use crate::core::lang::l;
@@ -188,6 +190,8 @@ struct Scroll {
 const RULER: f32 = 12.0;
 const CONNECTOR: f32 = 44.0;
 const TEXT_INSET: f32 = 10.0;
+/// Room in each gutter for the fold arrows (#114), between the line numbers and the code.
+const ARROW_ROOM: f32 = 10.0;
 const MAX_DISPLAY_BYTES: usize = 6000;
 /// Height of the strip along the bottom the sideways thumb moves in: as thick as the ruler, so both thumbs are the
 /// same size to look at and to grab (#89).
@@ -278,6 +282,15 @@ pub struct CodeCanvas {
     fold_expansions: Vec<Range<usize>>,
     /// The fold whose bar is under the mouse.
     hovered_fold: Option<usize>,
+    /// Blocks of code folded by hand (#114), by the side and the line they start on there; they stay folded while
+    /// the file is shown.
+    folded_blocks: HashSet<BlockKey>,
+    /// Each side's blocks of code, found once for its text as it is.
+    block_cache: [OnceCell<Vec<CodeBlock>>; 2],
+    /// The pane whose gutter the mouse is over, which shows the arrow of every block in it.
+    gutter_hover: Option<Side>,
+    /// The fold arrow under the mouse: its pane and row.
+    hovered_arrow: Option<(Side, usize)>,
 }
 
 impl Default for CodeCanvas {
@@ -345,6 +358,10 @@ impl CodeCanvas {
             fold_context: 3,
             fold_expansions: Vec::new(),
             hovered_fold: None,
+            folded_blocks: HashSet::new(),
+            block_cache: Default::default(),
+            gutter_hover: None,
+            hovered_arrow: None,
         }
     }
 
@@ -376,11 +393,14 @@ impl CodeCanvas {
         self.overscroll.reset_hold();
         self.overscroll_hint = None;
         self.document_count += 1;
-        // The same file again keeps what was unfolded by hand.
+        // The same file again keeps what was unfolded, and folded, by hand.
         if !keep_scroll {
             self.fold_expansions.clear();
+            self.folded_blocks.clear();
         }
+        self.block_cache = Default::default();
         self.hovered_fold = None;
+        self.hovered_arrow = None;
         // Lines measured for wrapping are kept while the new text still has them (a reload, the next commit).
         if !self.wrap.measured.is_empty() {
             match &self.doc {
@@ -556,11 +576,26 @@ impl CodeCanvas {
         self.doc.as_ref().map_or(3, |d| Self::digits(d.left.len().max(d.right.len())))
     }
 
-    fn gutter_width(&self) -> f32 {
+    /// The room the line numbers take in a gutter.
+    fn numbers_width(&self) -> f32 {
         if self.doc.is_none() {
             return 40.0;
         }
         (self.gutter_digits() as f32 * self.font().char_width).ceil() + 20.0
+    }
+
+    fn gutter_width(&self) -> f32 {
+        self.numbers_width() + ARROW_ROOM
+    }
+
+    /// Where a pane's fold arrows are centred across, relative to the canvas: between its numbers and its code (the
+    /// left side's code runs right up to its gutter, so its arrows keep further from it).
+    fn arrow_x(&self, pane: Side) -> f32 {
+        if self.mode() == Mode::SideBySide && pane == Side::Left {
+            self.text_rect(Side::Left).right() + 8.0
+        } else {
+            self.text_rect(Side::Right).x - 7.0
+        }
     }
 
     /// How much of the room the two sides share the left one takes, side by side (the user drags the strip with the
@@ -623,11 +658,11 @@ impl CodeCanvas {
     }
 
     fn unified_number_width(&self) -> f32 {
-        self.gutter_width() - 6.0
+        self.numbers_width() - 6.0
     }
 
     fn unified_gutter_width(&self) -> f32 {
-        self.unified_number_width() * 2.0 + 18.0
+        self.unified_number_width() * 2.0 + 18.0 + ARROW_ROOM + 2.0
     }
 
     /// The text area of a pane, relative to the canvas.
@@ -900,7 +935,7 @@ impl CodeCanvas {
     }
 
     fn scroll_to_row_at(&mut self, row: f64, fraction: f32, animated: bool) {
-        if (self.wraps_lines || self.folds_unchanged) && self.is_text() && !self.wrap_is_current() {
+        if (self.wraps_lines || self.folding()) && self.is_text() && !self.wrap_is_current() {
             // Where the row is depends on wrapping or folding that is not up to date yet: the next frame scrolls there.
             self.pending_scroll = Some((row, fraction, animated));
             return;
@@ -987,15 +1022,21 @@ impl CodeCanvas {
         self.wrap.needs_layout = true;
     }
 
+    /// Whether anything may be folded: unchanged code (#22), or blocks of code folded by hand (#114).
+    fn folding(&self) -> bool {
+        self.folds_unchanged || !self.folded_blocks.is_empty()
+    }
+
     /// The folds now in effect, as the lines of the right side each holds.
     pub fn folds(&self) -> Vec<Range<usize>> {
         self.wrapping().map(|w| w.folds().iter().map(|f| f.lines.clone()).collect()).unwrap_or_default()
     }
 
-    /// Unfolds a fold, for as long as the file is shown.
+    /// Unfolds a fold, for as long as the file is shown: all of it but blocks folded inside what it holds.
     pub fn unfold(&mut self, index: usize) {
-        let Some(lines) = self.wrapping().and_then(|w| w.folds().get(index)).map(|f| f.lines.clone()) else { return };
-        self.fold_expansions.push(lines);
+        let Some(fold) = self.wrapping().and_then(|w| w.folds().get(index)).cloned() else { return };
+        let parts = (!fold.parts.is_empty()).then(|| fold.outer_parts());
+        self.open(parts, &fold);
         self.folds_changed();
     }
 
@@ -1003,10 +1044,253 @@ impl CodeCanvas {
     /// it waits for the next frame, which lays the rows out again.
     pub fn unfold_line(&mut self, line: usize, side: Side) -> bool {
         let Some(doc) = &self.doc else { return false };
-        let right = if side == Side::Right { line } else { doc.right_line(line, side) };
-        let Some(index) = self.wrapping().and_then(|w| w.fold_of_right_line(right)) else { return false };
-        self.unfold(index);
+        let (pane, row) = match self.mode() {
+            Mode::SideBySide => (side, line),
+            Mode::Unified => (Side::Right, doc.unified_row_of_line(line, side)),
+            Mode::Single => (Side::Right, line),
+        };
+        if !self.wrapping().is_some_and(|w| w.is_folded(pane, row)) {
+            return false;
+        }
+        self.reveal(row, pane);
         true
+    }
+
+    /// Unfolds what hides the start of a change, to go to it (F7): a block of code folded around it.
+    pub fn unfold_hunk(&mut self, index: usize) {
+        let Some(hunk) = self.doc.as_ref().and_then(|d| d.hunks().get(index)).cloned() else { return };
+        let folded = |canvas: &Self, pane: Side, row: usize| canvas.wrapping().is_some_and(|w| w.is_folded(pane, row));
+        match self.mode() {
+            Mode::SideBySide => {
+                if hunk.left_count > 0 && folded(self, Side::Left, hunk.left_start) {
+                    self.reveal(hunk.left_start, Side::Left);
+                }
+                if hunk.right_count > 0 && folded(self, Side::Right, hunk.right_start) {
+                    self.reveal(hunk.right_start, Side::Right);
+                }
+            }
+            Mode::Unified => {
+                let row = self.hunk_row(index);
+                if folded(self, Side::Right, row) {
+                    self.reveal(row, Side::Right);
+                }
+            }
+            Mode::Single => {}
+        }
+    }
+
+    /// Opens what folds a row away: the parts of its fold that hold it, so that blocks folded around it open and the
+    /// rest stays folded.
+    fn reveal(&mut self, row: usize, pane: Side) {
+        let p = if self.mode() == Mode::SideBySide { pane as usize } else { 1 };
+        let mut folds = self.wanted_folds();
+        // Joined folds can leave the row in a gap between their parts on one side: then the whole fold opens.
+        while let Some(fold) = folds.iter().find(|f| f.rows[p].contains(&row)).cloned() {
+            let holding: Vec<fold::Part> = fold.parts.iter().filter(|part| part.rows[p].contains(&row)).cloned().collect();
+            let parts = match (fold.parts.is_empty(), holding.is_empty()) {
+                (true, _) => None,
+                (false, true) => Some(fold.parts.clone()),
+                (false, false) => Some(holding),
+            };
+            if !self.open(parts, &fold) {
+                break;
+            }
+            folds = self.wanted_folds();
+        }
+        self.folds_changed();
+    }
+
+    /// Opens parts of a fold: blocks unfold, unchanged code joins what was unfolded by hand. None: the fold, which is
+    /// unchanged code alone. False if that changed nothing.
+    fn open(&mut self, parts: Option<Vec<fold::Part>>, fold: &fold::Fold) -> bool {
+        let Some(parts) = parts else {
+            self.fold_expansions.push(fold.lines.clone());
+            return true;
+        };
+        let mut opened = false;
+        for part in parts {
+            match part.block {
+                Some(block) => opened |= self.folded_blocks.remove(&block),
+                None => {
+                    self.fold_expansions.push(part.lines);
+                    opened = true;
+                }
+            }
+        }
+        opened
+    }
+
+    /// The folds wanted now: unchanged code (#22) and blocks folded by hand (#114), joined where they overlap.
+    fn wanted_folds(&self) -> Vec<fold::Fold> {
+        let Some(doc) = self.doc.as_ref() else { return Vec::new() };
+        let mode = self.mode();
+        let unchanged = if self.folds_unchanged { fold::folds(doc, mode, self.fold_context, &self.fold_expansions) } else { Vec::new() };
+        if self.folded_blocks.is_empty() {
+            return unchanged;
+        }
+        let blocks = fold::block_parts(doc, mode, &self.folded_blocks, |side| self.code_blocks(side));
+        fold::merged(unchanged, blocks, doc, mode)
+    }
+
+    // MARK: Folding code (#114)
+
+    /// A side's blocks of code, found once for its text as it is.
+    fn code_blocks(&self, side: Side) -> &[CodeBlock] {
+        match self.doc.as_ref().filter(|d| matches!(d.content, Content::Text)) {
+            Some(doc) => self.block_cache[side as usize].get_or_init(|| code_blocks::find(doc.buffer(side).lines())),
+            None => &[],
+        }
+    }
+
+    /// The blocks of code a row of a pane starts: the block of the line it shows, and in the unified view, for a line
+    /// both sides have, the left side's too (folded side by side, say). The first is the one its arrow folds.
+    fn block_keys(&self, pane: Side, row: usize) -> Vec<BlockKey> {
+        let Some(doc) = self.doc.as_ref() else { return Vec::new() };
+        let mut keys = Vec::new();
+        let mut add = |side: Side, line: Option<u32>| {
+            if let Some(line) = line.map(|l| l as usize) {
+                if code_blocks::starting_at(self.code_blocks(side), line).is_some() {
+                    keys.push(BlockKey { side, header: line });
+                }
+            }
+        };
+        match self.mode() {
+            Mode::SideBySide => add(pane, u32::try_from(row).ok()),
+            Mode::Single => add(Side::Right, u32::try_from(row).ok()),
+            Mode::Unified => {
+                let Some(r) = doc.unified_rows().get(row).copied() else { return Vec::new() };
+                match r.kind {
+                    RowKind::Removed => add(Side::Left, r.left),
+                    RowKind::Added => add(Side::Right, r.right),
+                    RowKind::Context => {
+                        add(Side::Right, r.right);
+                        add(Side::Left, r.left);
+                    }
+                }
+            }
+        }
+        keys
+    }
+
+    /// Whether blocks of code can fold here: the document is text.
+    pub fn can_fold_code(&self) -> bool {
+        self.is_text()
+    }
+
+    /// Folds the block a row starts, or unfolds it when it is folded.
+    pub fn toggle_block(&mut self, pane: Side, row: usize) {
+        let keys = self.block_keys(pane, row);
+        let Some(&first) = keys.first() else { return };
+        if keys.iter().any(|k| self.folded_blocks.contains(k)) {
+            for key in &keys {
+                self.folded_blocks.remove(key);
+            }
+            self.folds_changed();
+        } else if self.hidden_by_blocks(pane, row) {
+            self.reveal(row + 1, pane);
+        } else {
+            self.fold_blocks(&[first]);
+        }
+    }
+
+    /// Whether the code under a row folds away with a block folded beside it (side by side, the other side's) while
+    /// the row's own block is open: its arrow shows it folded all the same, and opens what hides it.
+    fn hidden_by_blocks(&self, pane: Side, row: usize) -> bool {
+        self.wrapping().is_some_and(|w| w.fold(pane, row + 1).is_some_and(|i| w.folds()[i].holds_blocks()))
+    }
+
+    /// Folds blocks of code. A caret they would hide goes to the end of the line before the fold, as the IDE's does
+    /// (first, or laying the folds out would open them again around it).
+    fn fold_blocks(&mut self, keys: &[BlockKey]) {
+        if keys.iter().all(|k| self.folded_blocks.contains(k)) {
+            return;
+        }
+        // What is being typed goes in first: it may change the text, and with it the blocks.
+        self.commit_composition();
+        self.folded_blocks.extend(keys.iter().copied());
+        if let Some(sel) = self.selection {
+            let p = if self.mode() == Mode::SideBySide { sel.pane as usize } else { 1 };
+            if let Some(rows) = self.wanted_folds().iter().find(|f| f.rows[p].contains(&sel.head.row)).map(|f| f.rows[p].clone()) {
+                if let Some(e) = self.editor.as_mut() {
+                    e.close_group();
+                }
+                self.goal_x = None;
+                self.selection = if let Some(row) = rows.start.checked_sub(1) {
+                    Some(TextSel::caret(sel.pane, TextPosition::new(row, self.row_text(sel.pane, row).len())))
+                } else if rows.end < self.pane_row_count(sel.pane) {
+                    Some(TextSel::caret(sel.pane, TextPosition::new(rows.end, 0)))
+                } else {
+                    None
+                };
+                self.blink_from = Instant::now();
+            }
+        }
+        self.folds_changed();
+    }
+
+    /// Folds the innermost block around the caret that is still open (Ctrl+-); again, the one around that.
+    pub fn fold_block_at_caret(&mut self) {
+        let Some(sel) = self.selection else { return };
+        let Some((side, line)) = self.source(sel.pane, sel.head.row) else { return };
+        let Some(header) = code_blocks::innermost(self.code_blocks(side), line, |b| !self.folded_blocks.contains(&BlockKey { side, header: b.header }))
+            .map(|b| b.header)
+        else {
+            return;
+        };
+        self.fold_blocks(&[BlockKey { side, header }]);
+    }
+
+    /// Unfolds the block that starts on the caret's line (Ctrl+=), or else the fold right after that line.
+    pub fn unfold_block_at_caret(&mut self) {
+        let Some(sel) = self.selection else { return };
+        let keys: Vec<BlockKey> = self.block_keys(sel.pane, sel.head.row).into_iter().filter(|k| self.folded_blocks.contains(k)).collect();
+        if !keys.is_empty() {
+            for key in &keys {
+                self.folded_blocks.remove(key);
+            }
+            self.folds_changed();
+        } else if let Some(index) = self.wrapping().and_then(|w| w.fold_bar(sel.pane, sel.head.row + 1)) {
+            self.unfold(index);
+        }
+    }
+
+    /// Folds every block of code (Ctrl+Shift+-), on both sides of a comparison. The line being looked at stays in view.
+    pub fn fold_all_blocks(&mut self) {
+        let anchor = self.line_in_view();
+        let sides: &[Side] = if self.mode() == Mode::Single { &[Side::Right] } else { &[Side::Left, Side::Right] };
+        let keys: Vec<BlockKey> = sides.iter().flat_map(|&side| self.code_blocks(side).iter().map(move |b| BlockKey { side, header: b.header })).collect();
+        self.fold_blocks(&keys);
+        self.keep_in_view(anchor);
+    }
+
+    /// Unfolds every block of code folded by hand (Ctrl+Shift+=); unchanged code folded away stays folded.
+    pub fn unfold_all_blocks(&mut self) {
+        if !self.folded_blocks.is_empty() {
+            let anchor = self.line_in_view();
+            self.folded_blocks.clear();
+            self.folds_changed();
+            self.keep_in_view(anchor);
+        }
+    }
+
+    /// Scrolls back to a line `line_in_view` gave, once the rows are laid out again.
+    fn keep_in_view(&mut self, anchor: Option<(Side, usize)>) {
+        if let Some((side, line)) = anchor {
+            let row = self.row_for_line(line, side);
+            self.scroll_to_row(row, 0.3, false);
+        }
+    }
+
+    /// The blocks of code folded by hand, as (side, 0-based first line), in order (for the debug hooks and tests).
+    pub fn folded_blocks(&self) -> Vec<(Side, usize)> {
+        let mut keys: Vec<(Side, usize)> = self.folded_blocks.iter().map(|k| (k.side, k.header)).collect();
+        keys.sort_by_key(|&(side, header)| (side as usize, header));
+        keys
+    }
+
+    /// The kinds of change the folds' bars are coloured with, in order (for the debug hooks and tests).
+    pub fn fold_changes(&self) -> Vec<Option<HunkKind>> {
+        self.wrapping().map(|w| w.folds().iter().map(|f| f.change).collect()).unwrap_or_default()
     }
 
     /// The line of the right side `delta` lines up or down from `line`, passing over folded lines; like
@@ -1067,6 +1351,62 @@ impl CodeCanvas {
         w.fold_bar(pane, usize::try_from(row).ok()?)
     }
 
+    /// The fold arrow under a point (relative to the canvas), if there is one there: its pane and row.
+    fn arrow_hit(&self, p: Point) -> Option<(Side, usize)> {
+        if !self.is_text() || p.y < 0.0 || p.y >= self.bounds.h || p.x < 0.0 || p.x >= self.bounds.w - RULER {
+            return None;
+        }
+        if self.max_x() > 0.0 && p.y >= self.bounds.h - HSCROLL {
+            return None;
+        }
+        let pane = self.pane_at(p);
+        // The arrow's column, from the code to nearly the numbers.
+        let x = self.arrow_x(pane);
+        let reach = if self.mode() == Mode::SideBySide && pane == Side::Left { x - 6.0..x + 8.0 } else { x - 8.0..x + 6.0 };
+        if !reach.contains(&p.x) {
+            return None;
+        }
+        let scroll = self.resolve();
+        let top = if pane == Side::Left { scroll.left } else { scroll.right };
+        let row = usize::try_from(self.row_at(pane, p.y + top)).ok()?;
+        if row >= self.pane_row_count(pane) || self.wrapping().is_some_and(|w| w.is_folded(pane, row)) {
+            return None;
+        }
+        // A wrapped line's arrow is on its first row.
+        if p.y + top >= self.row_y(pane, row) + self.lh() {
+            return None;
+        }
+        (!self.block_keys(pane, row).is_empty()).then_some((pane, row))
+    }
+
+    /// Where the arrow is for the block that starts on a line of a side, relative to the canvas, while that line is in
+    /// view (for the debug hooks and tests).
+    pub fn arrow_point(&self, line: usize, side: Side) -> Option<Point> {
+        let doc = self.doc.as_ref()?;
+        let (pane, row) = match self.mode() {
+            Mode::SideBySide => (side, line),
+            Mode::Unified => (Side::Right, doc.unified_row_of_line(line, side)),
+            Mode::Single => (Side::Right, line),
+        };
+        if self.block_keys(pane, row).is_empty() || self.wrapping().is_some_and(|w| w.is_folded(pane, row)) {
+            return None;
+        }
+        let scroll = self.resolve();
+        let y = self.row_y(pane, row) - if pane == Side::Left { scroll.left } else { scroll.right } + self.lh() / 2.0;
+        (0.0..self.bounds.h).contains(&y).then(|| Point::new(self.arrow_x(pane), y))
+    }
+
+    /// The pane whose gutter (its numbers, the Annotate column, the fold arrows) a point is over.
+    fn gutter_pane(&self, p: Point) -> Option<Side> {
+        if !self.is_text() || p.y < 0.0 || p.y >= self.bounds.h {
+            return None;
+        }
+        let pane = self.pane_at(p);
+        let (band, text) = (self.band_rect(pane), self.text_rect(pane));
+        let inside = if self.mode() == Mode::SideBySide && pane == Side::Left { p.x >= text.right() && p.x < band.right() } else { p.x >= band.x && p.x < text.x };
+        inside.then_some(pane)
+    }
+
     /// Where a fold's bar is, relative to the canvas, if it is in view (for the debug hooks and tests).
     pub fn fold_bar_rect(&self, index: usize, side: Side) -> Option<Rect> {
         let w = self.wrapping().filter(|w| index < w.folds().len())?;
@@ -1102,7 +1442,7 @@ impl CodeCanvas {
     /// The wrapping, when lines wrap. Between a change and the next frame it may be out of date; it stands in until
     /// `refresh_wrap` brings it up to date.
     fn wrapping(&self) -> Option<&WrapLayout> {
-        let on = self.wraps_lines || (self.folds_unchanged && !self.wrap.folds().is_empty());
+        let on = self.wraps_lines || (self.folding() && !self.wrap.folds().is_empty());
         (on && self.wrap.built && self.is_text()).then_some(&self.wrap)
     }
 
@@ -1145,19 +1485,17 @@ impl CodeCanvas {
     /// lays the rows out again. Most frames find nothing to do.
     fn refresh_wrap(&mut self, ui: &mut Ui) {
         let font = self.font();
-        if !(self.wraps_lines || self.folds_unchanged) || !self.is_text() {
+        if !(self.wraps_lines || self.folding()) || !self.is_text() {
             return;
         }
         if self.wraps_lines && self.text_rect(Side::Right).w < font.char_width * 12.0 {
             // Not shown yet (or too narrow to be worth it): wait for room.
             return;
         }
-        if self.folds_unchanged && self.wrap.built && !self.wrap.needs_layout {
+        if self.folding() && self.wrap.built && !self.wrap.needs_layout {
             // A fold never hides where the selection ends (the caret, a line jumped to, a search hit).
-            if let Some(index) = self.selection.and_then(|sel| self.wrap.fold(sel.pane, sel.head.row)) {
-                let lines = self.wrap.folds()[index].lines.clone();
-                self.fold_expansions.push(lines);
-                self.folds_changed();
+            if let Some(sel) = self.selection.filter(|sel| self.wrap.fold(sel.pane, sel.head.row).is_some()) {
+                self.reveal(sel.head.row, sel.pane);
             }
         }
         let cell = self.wrap_cell;
@@ -1198,18 +1536,30 @@ impl CodeCanvas {
     fn lay_out_rows(&mut self) {
         let mode = self.mode();
         let lh = self.lh();
-        let Some(doc) = self.doc.as_ref() else { return };
-        let wrap = &mut self.wrap;
         // When only the room changed (the window was resized), what is at the top of the view stays there.
-        let anchor = (wrap.built && !wrap.needs_layout).then(|| wrap.row_for_unit(doc, (self.origin.y / lh) as f64));
-        let mut folds = if self.folds_unchanged { fold::folds(doc, mode, self.fold_context, &self.fold_expansions) } else { Vec::new() };
-        // Folding never hides where the selection ends: that fold stays open.
+        let anchor = match self.doc.as_ref() {
+            Some(doc) => (self.wrap.built && !self.wrap.needs_layout).then(|| self.wrap.row_for_unit(doc, (self.origin.y / lh) as f64)),
+            None => return,
+        };
+        let mut folds = self.wanted_folds();
+        // Folding never hides where the selection ends: what folds it away stays open.
         if let Some(sel) = self.selection {
             let p = if mode == Mode::SideBySide { sel.pane as usize } else { 1 };
-            if let Some(i) = folds.iter().position(|f| f.rows[p].contains(&sel.head.row)) {
-                self.fold_expansions.push(folds.remove(i).lines);
+            while let Some(fold) = folds.iter().find(|f| f.rows[p].contains(&sel.head.row)).cloned() {
+                let holding: Vec<fold::Part> = fold.parts.iter().filter(|part| part.rows[p].contains(&sel.head.row)).cloned().collect();
+                let parts = match (fold.parts.is_empty(), holding.is_empty()) {
+                    (true, _) => None,
+                    (false, true) => Some(fold.parts.clone()),
+                    (false, false) => Some(holding),
+                };
+                if !self.open(parts, &fold) {
+                    break;
+                }
+                folds = self.wanted_folds();
             }
         }
+        let Some(doc) = self.doc.as_ref() else { return };
+        let wrap = &mut self.wrap;
         wrap.build(doc, mode, folds);
         if let Some(row) = anchor {
             self.origin.y = wrap.unit_for_row(doc, row) as f32 * lh;
@@ -1702,6 +2052,11 @@ impl CodeCanvas {
                     lo
                 };
                 while index < doc.hunks().len() {
+                    // A change folded away has no buttons until its fold opens.
+                    if self.is_folded_away(index) {
+                        index += 1;
+                        continue;
+                    }
                     let hunk = &doc.hunks()[index];
                     let (bottom, rest);
                     if mode == Mode::SideBySide {
@@ -1907,6 +2262,8 @@ impl CodeCanvas {
 
     pub fn focus_hunk(&mut self, index: usize, animated: bool) {
         self.focused_hunk = Some(index);
+        // A change folded away inside a block of code comes out of its fold, caret or not.
+        self.unfold_hunk(index);
         if let Some(line) = self.doc.as_ref().and_then(|d| d.hunks().get(index)).map(|h| h.right_start) {
             self.place_caret(line, 0);
         }
@@ -1937,13 +2294,21 @@ impl CodeCanvas {
             self.hovered_tick = self.tick_hit(mouse);
             self.hovered_conflict = self.conflict_hit(mouse);
             let nothing_else = self.hovered_revert.is_none() && self.hovered_tick.is_none() && self.hovered_conflict.is_none();
-            self.hovered_fold = if nothing_else { self.fold_hit(mouse) } else { None };
+            self.gutter_hover = self.gutter_pane(mouse);
+            self.hovered_arrow = if nothing_else { self.arrow_hit(mouse) } else { None };
+            self.hovered_fold = if nothing_else && self.hovered_arrow.is_none() { self.fold_hit(mouse) } else { None };
             let in_annotations = self.annotation_width() > 0.0
                 && mouse.x >= self.annotation_x()
                 && mouse.x < self.annotation_x() + self.annotation_width();
             let over_ruler = mouse.x >= self.bounds.w - RULER;
             let over_hscroll = self.max_x() > 0.0 && mouse.y >= self.bounds.h - HSCROLL;
-            if self.hovered_revert.is_some() || self.hovered_tick.is_some() || self.hovered_conflict.is_some() || line.is_some() || self.hovered_fold.is_some() {
+            if self.hovered_revert.is_some()
+                || self.hovered_tick.is_some()
+                || self.hovered_conflict.is_some()
+                || line.is_some()
+                || self.hovered_fold.is_some()
+                || self.hovered_arrow.is_some()
+            {
                 ui.set_cursor(CursorIcon::Hand);
             } else if !over_hscroll && self.divider_rect().is_some_and(|d| d.contains(mouse)) {
                 ui.set_cursor(CursorIcon::ResizeHorizontal);
@@ -1957,6 +2322,8 @@ impl CodeCanvas {
             self.hovered_tick = None;
             self.hovered_conflict = None;
             self.hovered_fold = None;
+            self.gutter_hover = None;
+            self.hovered_arrow = None;
             if self.hovered_annotation.is_some() {
                 self.hovered_annotation = None;
                 self.annotation_hover = None;
@@ -2015,6 +2382,11 @@ impl CodeCanvas {
                 } else {
                     self.drag = Drag::Divider { grab: mouse.x - divider.x };
                 }
+                return;
+            }
+            if let Some((pane, row)) = self.arrow_hit(mouse) {
+                // An arrow beside the line numbers folds its block of code, or unfolds it (#114).
+                self.toggle_block(pane, row);
                 return;
             }
             if let Some(fold) = self.fold_hit(mouse) {
@@ -2216,6 +2588,7 @@ impl CodeCanvas {
 
         // Change bands, the marks of changes with no lines on this side, lines left out of the commit, the focus bar.
         let mut words: Vec<(Rect, Color)> = Vec::new();
+        let hidden_row = |row: usize| self.wrapping().is_some_and(|w| w.is_folded(pane, row));
         match mode {
             Mode::SideBySide => {
                 let mut index = Self::first_hunk(doc, pane, rows.start);
@@ -2227,15 +2600,21 @@ impl CodeCanvas {
                     }
                     let kind = hunk.kind();
                     if n == 0 {
-                        ui.fill(Rect::new(band.x, y_of(start) - 1.0, band.w, 2.0), c.mark(kind));
+                        if !self.hides_boundary(pane, start) {
+                            ui.fill(Rect::new(band.x, y_of(start) - 1.0, band.w, 2.0), c.mark(kind));
+                        }
                     } else {
                         let a = start.max(rows.start);
                         let b = (start + n).min(rows.end);
                         if a < b {
                             let r = Rect::new(band.x, y_of(a), band.w, y_of(b) - y_of(a));
-                            ui.fill(r, c.line(kind));
-                            if let Some(t) = ticks {
-                                self.fill_excluded(ui, t, pane, a..b, (pane, a, top), band, c);
+                            // Folded rows show nothing of their own: a fold's bar stands in for them, in the colour of a
+                            // change it hides.
+                            for run in self.shown_runs(pane, a..b) {
+                                ui.fill(Rect::new(band.x, y_of(run.start), band.w, y_of(run.end) - y_of(run.start)), c.line(kind));
+                                if let Some(t) = ticks {
+                                    self.fill_excluded(ui, t, pane, run.clone(), (pane, run.start, top), band, c);
+                                }
                             }
                             if self.focused_hunk == Some(index) {
                                 let x = if pane == Side::Left { band.right() - 2.5 } else { band.x };
@@ -2243,7 +2622,7 @@ impl CodeCanvas {
                             }
                             let inline = if pane == Side::Left { &hunk.left_inline } else { &hunk.right_inline };
                             for line in a..b.min(start + inline.len()) {
-                                if ticks.is_some_and(|t| t.is_excluded(pane, line)) {
+                                if ticks.is_some_and(|t| t.is_excluded(pane, line)) || hidden_row(line) {
                                     continue;
                                 }
                                 for range in &inline[line - start] {
@@ -2273,17 +2652,22 @@ impl CodeCanvas {
                     }
                     let added = first.kind == RowKind::Added;
                     let r = Rect::new(band.x, y_of(row), band.w, y_of(next) - y_of(row));
-                    ui.fill(r, if added { c.added } else { c.removed_line });
-                    if let Some(t) = ticks {
-                        let side = if added { Side::Right } else { Side::Left };
-                        let first_line = if added { first.right } else { first.left }.unwrap_or(0) as usize;
-                        self.fill_excluded(ui, t, side, first_line..first_line + (next - row), (pane, row, top), band, c);
+                    for run in self.shown_runs(pane, row..next) {
+                        ui.fill(Rect::new(band.x, y_of(run.start), band.w, y_of(run.end) - y_of(run.start)), if added { c.added } else { c.removed_line });
+                        if let Some(t) = ticks {
+                            let side = if added { Side::Right } else { Side::Left };
+                            let first_line = if added { data[run.start].right } else { data[run.start].left }.unwrap_or(0) as usize;
+                            self.fill_excluded(ui, t, side, first_line..first_line + run.len(), (pane, run.start, top), band, c);
+                        }
                     }
                     if first.hunk.is_some_and(|h| Some(h as usize) == self.focused_hunk) {
                         words.push((Rect::new(band.x, r.y, 2.5, r.h), if added { c.added_mark } else { c.removed_mark }));
                     }
                     if let Some(hunk) = first.hunk.and_then(|h| doc.hunks().get(h as usize)) {
                         for (i, item) in data.iter().enumerate().take(next).skip(row) {
+                            if hidden_row(i) {
+                                continue;
+                            }
                             let (side, line, start, inline) = if added {
                                 let line = item.right.unwrap_or(0) as usize;
                                 (Side::Right, line, hunk.right_start, &hunk.right_inline)
@@ -2308,20 +2692,29 @@ impl CodeCanvas {
             Mode::Single => {}
         }
 
-        // The bars standing in for folded unchanged code.
-        let mut bars: Vec<(usize, usize)> = Vec::new();
-        if let Some(w) = self.wrapping().filter(|_| mode != Mode::Single) {
+        // The bars standing in for folded code: unchanged code, or blocks folded by hand (#114), those in the colour of
+        // a change they hide.
+        let mut bars: Vec<(usize, usize, bool)> = Vec::new();
+        if let Some(w) = self.wrapping() {
             for (index, fold) in w.folds().iter().enumerate() {
-                let row = w.fold_rows(index, pane).start;
-                if row < rows.start {
+                let folded_rows = w.fold_rows(index, pane);
+                if folded_rows.is_empty() || folded_rows.start < rows.start {
                     continue;
                 }
-                if row >= rows.end {
+                if folded_rows.start >= rows.end {
                     break;
                 }
-                let alpha = if self.hovered_fold == Some(index) { 0.12 } else { 0.06 };
-                ui.fill(Rect::new(band.x, y_of(row), band.w, lh), c.text.with_alpha(alpha));
-                bars.push((row, fold.lines.len()));
+                let bar = Rect::new(band.x, y_of(folded_rows.start), band.w, lh);
+                if let Some(kind) = fold.change {
+                    ui.fill(bar, c.line(kind));
+                }
+                if self.hovered_fold == Some(index) {
+                    ui.fill(bar, c.text.with_alpha(0.12));
+                } else if fold.change.is_none() {
+                    ui.fill(bar, c.text.with_alpha(0.06));
+                }
+                let blocks = fold.holds_blocks();
+                bars.push((folded_rows.start, if blocks { folded_rows.len() } else { fold.lines.len() }, blocks));
             }
         }
         let folded = |row: usize| self.wrapping().is_some_and(|w| w.is_folded(pane, row));
@@ -2336,8 +2729,9 @@ impl CodeCanvas {
             ui.fill(Rect::new(text.x, y_of(fr), text.w, y_of(fr + 1) - y_of(fr)), c.focus_line);
         }
 
-        // Gutter: annotations, line numbers, unified signs.
+        // Gutter: annotations, line numbers, unified signs, fold arrows.
         self.draw_gutter(ui, pane, &rows, top, band, c);
+        self.draw_arrows(ui, pane, &rows, top, band, c);
 
         // Focus bars over the gutter edge.
         for (r, color) in words.iter().filter(|(r, _)| r.w == 2.5 && r.h >= lh - 0.5 && (r.x == band.x || r.x == band.right() - 2.5)) {
@@ -2386,9 +2780,14 @@ impl CodeCanvas {
             }
         }
         let baseline = self.font().baseline;
-        for (row, count) in bars {
+        for (row, count, blocks) in bars {
             // A fold's bar says how much it holds.
-            let label = l("⋯  {} unchanged lines", "⋯  {} 行未变更").replace("{}", &count.to_string());
+            let label = match (blocks, count) {
+                (false, _) => l("⋯  {} unchanged lines", "⋯  {} 行未变更"),
+                (true, 1) => l("⋯  {} line", "⋯  {} 行"),
+                (true, _) => l("⋯  {} lines", "⋯  {} 行"),
+            }
+            .replace("{}", &count.to_string());
             let layout = ui.text_layout(&label, TextStyle::new(self.font().font));
             ui.painter.text(layout.as_ref(), Point::new(text.x - sx + TEXT_INSET, y_of(row) + baseline - layout.baseline()), c.gutter_text_strong);
         }
@@ -2443,6 +2842,90 @@ impl CodeCanvas {
             }
         }
         ui.pop_clip();
+    }
+
+    /// The arrows beside the line numbers (#114): on the first line of every folded block, pointing at its bar, and on
+    /// every block's while the mouse is over the pane's gutter.
+    fn draw_arrows(&self, ui: &mut Ui, pane: Side, rows: &Range<usize>, top: f32, band: Rect, c: &CanvasColors) {
+        let shows_open = self.gutter_hover == Some(pane);
+        if !shows_open && self.folded_blocks.is_empty() {
+            return;
+        }
+        let (lh, r) = (self.lh(), 3.5);
+        let x = (self.bounds.x + self.arrow_x(pane)).round();
+        let at = crate::paint::Placement { offset: Point::default(), scale: 1.0 };
+        for row in self.shown_rows(pane, rows.clone()) {
+            let keys = self.block_keys(pane, row);
+            if keys.is_empty() {
+                continue;
+            }
+            let folded = keys.iter().any(|k| self.folded_blocks.contains(k)) || self.hidden_by_blocks(pane, row);
+            if !folded && !shows_open {
+                continue;
+            }
+            let y = band.y + self.row_y(pane, row) - top + lh / 2.0;
+            let color = if self.hovered_arrow == Some((pane, row)) {
+                c.text
+            } else if folded {
+                c.gutter_text_strong
+            } else {
+                c.gutter_text
+            };
+            let mut path = VectorPath::new();
+            if folded {
+                // ›: there is more, folded away below.
+                path.move_to(x - r / 2.0, y - r);
+                path.line_to(x + r / 2.0, y);
+                path.line_to(x - r / 2.0, y + r);
+            } else {
+                path.move_to(x - r, y - r / 2.0);
+                path.line_to(x, y + r / 2.0);
+                path.line_to(x + r, y - r / 2.0);
+            }
+            ui.painter.stroke_path(&path, at, 1.5, color);
+        }
+    }
+
+    /// The runs of `rows` a pane shows lines of: all of them, less those folded away (bars and all).
+    fn shown_runs(&self, pane: Side, rows: Range<usize>) -> Vec<Range<usize>> {
+        let Some(w) = self.wrapping().filter(|w| !w.folds().is_empty()) else { return vec![rows] };
+        let mut runs = Vec::new();
+        let mut row = rows.start;
+        while row < rows.end {
+            if let Some(f) = w.fold(pane, row) {
+                row = w.fold_rows(f, pane).end;
+                continue;
+            }
+            let mut end = row + 1;
+            while end < rows.end && !w.is_folded(pane, end) {
+                end += 1;
+            }
+            runs.push(row..end);
+            row = end;
+        }
+        runs
+    }
+
+    /// Whether the edge above a row is folded away: inside a fold, below its first row.
+    fn hides_boundary(&self, pane: Side, row: usize) -> bool {
+        self.wrapping().is_some_and(|w| w.fold(pane, row).is_some_and(|f| w.fold_rows(f, pane).start < row))
+    }
+
+    /// Whether all of a change is folded away, on both sides of a comparison (inside a folded block of code, #114).
+    fn is_folded_away(&self, index: usize) -> bool {
+        let (Some(w), Some(doc)) = (self.wrapping().filter(|w| !w.folds().is_empty()), self.doc.as_ref()) else { return false };
+        let Some(hunk) = doc.hunks().get(index) else { return false };
+        let hidden = |pane: Side, start: usize, count: usize| {
+            if count == 0 {
+                return self.hides_boundary(pane, start);
+            }
+            w.fold(pane, start).is_some_and(|f| w.fold_rows(f, pane).contains(&(start + count - 1)))
+        };
+        match self.mode() {
+            Mode::SideBySide => hidden(Side::Left, hunk.left_start, hunk.left_count) && hidden(Side::Right, hunk.right_start, hunk.right_count),
+            Mode::Unified => hidden(Side::Right, self.hunk_row(index), hunk.left_count + hunk.right_count),
+            Mode::Single => false,
+        }
     }
 
     /// Pales the lines of `lines` that stay out of the commit; `at` is the pane they show in, the row the first is
@@ -2532,8 +3015,12 @@ impl CodeCanvas {
                 }
             }
         } else {
-            // Line numbers hug the divider on both sides.
-            let right_edge = gutter_x + shift + self.gutter_width() - 10.0;
+            // Line numbers hug the divider on both sides; the fold arrows go between them and the code.
+            let right_edge = if mode == Mode::SideBySide && pane == Side::Left {
+                gutter_x + self.gutter_width() - 10.0
+            } else {
+                gutter_x + shift + self.numbers_width() - 10.0
+            };
             for row in self.shown_rows(pane, rows.clone()) {
                 number(ui, row + 1, right_edge, band.y + self.row_y(pane, row) - top);
             }
@@ -2556,6 +3043,11 @@ impl CodeCanvas {
         let kinds = [HunkKind::Modified, HunkKind::Added, HunkKind::Deleted];
         let p = |x: f32, y: f32| Point::new(x0 + x, y0 + y);
         while index < doc.hunks().len() {
+            // A change folded away on both sides shows as the colour of its fold's bars, with nothing between them.
+            if self.is_folded_away(index) {
+                index += 1;
+                continue;
+            }
             let hunk = &doc.hunks()[index];
             let mut l0 = self.row_y(Side::Left, hunk.left_start) - scroll.left;
             let mut l1 = self.row_y(Side::Left, hunk.left_end()) - scroll.left;
@@ -3060,5 +3552,181 @@ mod tests {
         canvas.set_folds_unchanged(false);
         canvas.lay_out_rows();
         assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+    }
+
+    // Folding code by its structure (#114), with the same texts as the Mac's CodeBlockTests.
+
+    fn kotlin(lines: &[&str], plain: bool) -> DiffDocument {
+        let right = TextBuffer::new(lines.iter().map(|l| l.to_string()).collect());
+        let doc = DiffDocument::new(TextBuffer::new(Vec::new()), right, vec![], crate::core::syntax::detect("Cart.kt"));
+        if plain {
+            doc.plain_file()
+        } else {
+            doc
+        }
+    }
+
+    /// Blocks fold at the caret, all at once and by their arrows, open around a caret or a line looked for, and stay
+    /// folded while the file does.
+    #[test]
+    fn blocks_of_a_file_fold_and_unfold() {
+        let lines = [
+            "class Cart {",
+            "    fun total(): Int {",
+            "        var sum = 0",
+            "        for (item in items) {",
+            "            sum += item.price",
+            "        }",
+            "        return sum",
+            "    }",
+            "}",
+        ];
+        let mut canvas = CodeCanvas::new();
+        canvas.set_document(Some(kotlin(&lines, true)), Mode::SideBySide, false);
+        canvas.bounds = Rect::new(0.0, 0.0, 900.0, 400.0);
+        let full = canvas.scroll_units();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new(), "nothing folds by itself");
+
+        // The caret inside `total`: Ctrl+- folds it and the caret goes to the end of its first line.
+        canvas.selection = Some(TextSel::caret(Side::Right, TextPosition::new(4, 2)));
+        canvas.fold_block_at_caret();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![2..7]);
+        assert_eq!(canvas.selection.map(|s| s.head), Some(TextPosition::new(1, 22)));
+        assert!(canvas.scroll_units() < full);
+        assert_eq!(canvas.line_stepping(1, 1), 7, "down passes over the fold");
+        // Again: the class around it.
+        canvas.fold_block_at_caret();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![1..8]);
+        assert_eq!(canvas.selection.map(|s| s.head), Some(TextPosition::new(0, 12)));
+        // Ctrl+= on the class's line unfolds the class; `total` is still folded inside.
+        canvas.unfold_block_at_caret();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![2..7]);
+
+        // A caret put inside a fold, or a line looked for, opens it.
+        canvas.selection = Some(TextSel::caret(Side::Right, TextPosition::new(3, 0)));
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+        canvas.fold_all_blocks();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![1..8]);
+        assert_eq!(canvas.selection.map(|s| s.head), Some(TextPosition::new(0, 12)), "out of what folded");
+        assert!(canvas.unfold_line(4, Side::Right));
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new(), "the blocks around the line open, and so it shows");
+        canvas.fold_all_blocks();
+        canvas.unfold_all_blocks();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+        assert_eq!(canvas.scroll_units(), full);
+
+        // A click on the arrow beside a line number folds its block, and another unfolds it.
+        canvas.selection = None;
+        let at = canvas.arrow_point(1, Side::Right).expect("an arrow for `total`");
+        assert_eq!(canvas.arrow_hit(at), Some((Side::Right, 1)));
+        assert_eq!(canvas.arrow_hit(Point::new(at.x + 40.0, at.y)), None, "the code is not the arrow");
+        canvas.toggle_block(Side::Right, 1);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![2..7]);
+        assert_eq!(canvas.arrow_hit(Point::new(at.x, at.y + canvas.lh())), None, "the bar below has none");
+        canvas.toggle_block(Side::Right, 1);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+        assert_eq!(canvas.arrow_point(2, Side::Right), None, "a line that starts no block has no arrow");
+
+        // The same file again keeps its folds; another file starts with nothing folded.
+        canvas.toggle_block(Side::Right, 1);
+        canvas.set_document(Some(kotlin(&lines, true)), Mode::SideBySide, true);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![2..7]);
+        canvas.set_document(Some(kotlin(&lines, true)), Mode::SideBySide, false);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+    }
+
+    /// Side by side, a block folds both sides together and keeps them level; a change inside colours its bar, and
+    /// going to the change opens it.
+    #[test]
+    fn blocks_of_a_comparison_fold() {
+        let old = ["fun total(): Int {", "    var sum = 0", "    for (item in items) {", "        sum += item.price", "    }", "    return sum", "}", "fun count() = items.size"];
+        let new = [
+            "fun total(): Int {",
+            "    var sum = 0",
+            "    for (item in items) {",
+            "        sum += item.price * item.quantity",
+            "        log(sum)",
+            "    }",
+            "    return sum",
+            "}",
+            "fun count() = items.size",
+        ];
+        let buffer = |lines: &[&str]| TextBuffer::new(lines.iter().map(|l| l.to_string()).collect());
+        let doc = DiffDocument::new(buffer(&old), buffer(&new), vec![Hunk::lines(3, 1, 3, 2)], crate::core::syntax::detect("Cart.kt"));
+        let mut canvas = CodeCanvas::new();
+        canvas.set_document(Some(doc), Mode::SideBySide, false);
+        canvas.bounds = Rect::new(0.0, 0.0, 900.0, 400.0);
+        canvas.toggle_block(Side::Right, 0);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![1..7]);
+        assert_eq!(canvas.wrapping().map(|w| (w.fold_rows(0, Side::Left), w.fold_rows(0, Side::Right))), Some((1..6, 1..7)));
+        assert_eq!(canvas.fold_changes(), vec![Some(HunkKind::Modified)]);
+        assert!(canvas.is_folded_away(0), "the change is out of sight on both sides: no ribbon, no buttons");
+        // The old side's `total` went with it: its arrow shows it folded, and a click opens the fold.
+        assert!(canvas.hidden_by_blocks(Side::Left, 0));
+        assert!(!canvas.hidden_by_blocks(Side::Left, 6), "the closing line after the bar has nothing folded under it");
+        canvas.toggle_block(Side::Left, 0);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+        assert_eq!(canvas.folded_blocks(), Vec::new());
+        canvas.toggle_block(Side::Right, 0);
+        canvas.lay_out_rows();
+        // Going to the change (F7) opens it.
+        canvas.focus_hunk(0, false);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+        assert!(!canvas.is_folded_away(0));
+        // In the unified view, a fold takes in the old side's lines inside the block as well.
+        canvas.set_mode(Mode::Unified);
+        canvas.toggle_block(Side::Right, 0);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![1..7]);
+        assert_eq!(canvas.wrapping().map(|w| w.fold_rows(0, Side::Right)), Some(1..8));
+        canvas.unfold_all_blocks();
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), Vec::<Range<usize>>::new());
+    }
+
+    struct Board(Option<String>);
+
+    impl crate::text_field::Clipboard for Board {
+        fn get(&mut self) -> Option<String> {
+            self.0.clone()
+        }
+        fn set(&mut self, text: &str) {
+            self.0 = Some(text.to_string());
+        }
+    }
+
+    /// A folded block moves with the lines typed above it.
+    #[test]
+    fn folded_blocks_follow_edits() {
+        let lines = ["fun a() {", "    one()", "    two()", "}", "fun b() {", "    three()", "    four()", "}"];
+        let mut doc = kotlin(&lines, true);
+        doc.editing = Some(crate::core::diff::EditInfo { fingerprint: Some([0; 32]), ..Default::default() });
+        let editor = EditorSession::new(&doc, std::env::temp_dir(), "a.kt".into(), false);
+        let mut canvas = CodeCanvas::new();
+        canvas.set_document(Some(doc), Mode::SideBySide, false);
+        canvas.editor = editor;
+        canvas.bounds = Rect::new(0.0, 0.0, 900.0, 400.0);
+        canvas.toggle_block(Side::Right, 4);
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![5..7]);
+        canvas.place_caret(0, 0);
+        canvas.paste(&mut Board(Some("// note\n".into())));
+        canvas.lay_out_rows();
+        assert_eq!(canvas.folds(), vec![6..8]);
+        assert_eq!(canvas.folded_blocks(), vec![(Side::Right, 5)]);
     }
 }

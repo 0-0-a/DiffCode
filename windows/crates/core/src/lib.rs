@@ -33,6 +33,7 @@ pub mod ref_edits;
 pub mod commit_places;
 pub mod annotations;
 pub mod fuzzy;
+pub mod code_blocks;
 pub mod watcher;
 pub mod editor_session;
 pub mod external_editor;

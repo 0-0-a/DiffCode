@@ -340,16 +340,173 @@ final class WrapLayout {
     }
 }
 
-/// A run of unchanged lines folded away, so that only the changes and a few lines around them show.
+/// A run of unchanged lines folded away, so that only the changes and a few lines around them show; or blocks of
+/// code folded by hand (#114), alone or together with unchanged code they overlap.
 struct Fold: Equatable {
     /// The rows it takes in each pane (left, right): the lines of that side side by side, and the same rows of the
     /// unified view in both otherwise.
     var rows: [Range<Int>]
     /// The lines of the right side it holds.
     var lines: Range<Int>
+    /// What it is made of once blocks of code are folded by hand: each block, and each run of unchanged code, with
+    /// the rows and lines it takes. Empty for a run of unchanged code alone.
+    var parts: [Part] = []
+    /// The kind of change among the lines it hides, if it hides any: its bar takes that change's colour.
+    var change: Hunk.Kind?
+
+    struct Part: Equatable {
+        var rows: [Range<Int>]
+        var lines: Range<Int>
+        /// The block of code it is; nil for a run of unchanged code.
+        var block: CodeBlock.Key?
+    }
 
     /// Fewer lines than this are left unfolded: the bar would take nearly the room they do.
     static let least = 2
+
+    /// Whether it holds a block of code folded by hand, so its bar says how many lines it holds, not that they are
+    /// unchanged.
+    var holdsBlocks: Bool { parts.contains { $0.block != nil } }
+
+    /// The parts no other part takes in: what its bar opens, leaving blocks folded inside them folded. Parts that
+    /// hide the same rows (a block folded on both sides, say) are all outer, so that the bar always opens something.
+    var outerParts: [Part] {
+        var outer: [Part] = []
+        let ordered = parts.sorted {
+            ($0.rows[1].lowerBound, -$0.rows[1].upperBound, $0.rows[0].lowerBound, -$0.rows[0].upperBound)
+                < ($1.rows[1].lowerBound, -$1.rows[1].upperBound, $1.rows[0].lowerBound, -$1.rows[0].upperBound)
+        }
+        for part in ordered where !outer.contains(where: { o in
+            o.rows != part.rows
+                && (0..<2).allSatisfy { o.rows[$0].lowerBound <= part.rows[$0].lowerBound && part.rows[$0].upperBound <= o.rows[$0].upperBound }
+        }) {
+            outer.append(part)
+        }
+        return outer
+    }
+
+    /// The blocks of code folded by hand (#114) as parts of folds: the lines each hides, and side by side the other
+    /// side's lines alongside them, so that the two sides stay level. A block that is not there any more is left out.
+    static func blockParts(_ doc: DiffDocument, mode: CodeCanvasView.Mode, folded: Set<CodeBlock.Key>,
+                           blocks: (Side) -> [CodeBlock]) -> [Part] {
+        guard case .text = doc.content, !folded.isEmpty else { return [] }
+        var parts: [Part] = []
+        let keys = folded.sorted { ($0.side.rawValue, $0.header) < ($1.side.rawValue, $1.header) }
+        for key in keys where mode != .single || key.side == .right {
+            guard let block = CodeBlock.block(startingAt: key.header, in: blocks(key.side)) else { continue }
+            let hidden = block.hidden
+            switch mode {
+            case .single:
+                parts.append(Part(rows: [hidden, hidden], lines: hidden, block: key))
+            case .sideBySide:
+                // The other side's lines from the one after the header's to the one alongside the line after the block.
+                let start = otherLine(block.header, plus: 1, of: key.side, doc)
+                var rows = [hidden, hidden]
+                rows[1 - key.side.rawValue] = start..<max(start, otherLine(hidden.upperBound, plus: 0, of: key.side, doc))
+                parts.append(Part(rows: rows, lines: rows[1], block: key))
+            case .unified:
+                // The rows after the header's, up to the row of the line after the block, the other side's among them.
+                let first = doc.unifiedRow(ofLine: block.header, side: key.side) + 1
+                let end = hidden.upperBound < doc.buffer(key.side).lines.count
+                    ? doc.unifiedRow(ofLine: hidden.upperBound, side: key.side) : doc.unifiedRows.count
+                let rows = first..<max(first, end)
+                let lines = rightLine(atRow: rows.lowerBound, doc)..<rightLine(atRow: rows.upperBound, doc)
+                parts.append(Part(rows: [rows, rows], lines: lines, block: key))
+            }
+        }
+        return parts
+    }
+
+    /// Runs of unchanged code (#22) and blocks of code folded by hand (#114) as the folds rows are laid out with: in
+    /// order, with those that overlap joined into one.
+    static func merged(_ unchanged: [Fold], _ blocks: [Part], doc: DiffDocument, mode: CodeCanvasView.Mode) -> [Fold] {
+        guard !blocks.isEmpty else { return unchanged }
+        let parts = (unchanged.map { Part(rows: $0.rows, lines: $0.lines, block: nil) } + blocks).sorted {
+            ($0.rows[1].lowerBound, $0.rows[0].lowerBound) < ($1.rows[1].lowerBound, $1.rows[0].lowerBound)
+        }
+        func overlap(_ a: Fold, _ b: [Range<Int>]) -> Bool {
+            (0..<2).contains { b[$0].lowerBound < a.rows[$0].upperBound }
+        }
+        func join(_ a: inout Fold, _ rows: [Range<Int>], _ lines: Range<Int>, _ parts: [Part]) {
+            for p in 0..<2 {
+                a.rows[p] = min(a.rows[p].lowerBound, rows[p].lowerBound)..<max(a.rows[p].upperBound, rows[p].upperBound)
+            }
+            a.lines = min(a.lines.lowerBound, lines.lowerBound)..<max(a.lines.upperBound, lines.upperBound)
+            a.parts += parts
+        }
+        var folds: [Fold] = []
+        for part in parts {
+            if var last = folds.popLast() {
+                if overlap(last, part.rows) {
+                    join(&last, part.rows, part.lines, [part])
+                    // Grown back over the fold before it on one side, it takes that one in too.
+                    while let before = folds.last, overlap(before, last.rows) {
+                        folds.removeLast()
+                        var joined = before
+                        join(&joined, last.rows, last.lines, last.parts)
+                        last = joined
+                    }
+                    folds.append(last)
+                    continue
+                }
+                folds.append(last)
+            }
+            folds.append(Fold(rows: part.rows, lines: part.lines, parts: [part]))
+        }
+        for index in folds.indices where folds[index].holdsBlocks {
+            folds[index].change = change(in: folds[index].rows, doc, mode)
+        }
+        return folds
+    }
+
+    /// The kind of change among rows, if they hold any: one kind, or a mixture, which counts as modified.
+    private static func change(in rows: [Range<Int>], _ doc: DiffDocument, _ mode: CodeCanvasView.Mode) -> Hunk.Kind? {
+        var kinds = Set<Hunk.Kind>()
+        switch mode {
+        case .single:
+            return nil
+        case .sideBySide:
+            for hunk in doc.hunks {
+                let left = hunk.leftStart..<(hunk.leftStart + hunk.leftCount), right = hunk.rightStart..<(hunk.rightStart + hunk.rightCount)
+                if left.overlaps(rows[0]) || right.overlaps(rows[1]) { kinds.insert(hunk.kind) }
+            }
+        case .unified:
+            let data = doc.unifiedRows
+            for row in rows[1].clamped(to: 0..<data.count) where data[row].kind != .context {
+                let index = Int(data[row].hunk)
+                if index >= 0, index < doc.hunks.count { kinds.insert(doc.hunks[index].kind) }
+            }
+        }
+        guard let first = kinds.first else { return nil }
+        return kinds.count == 1 ? first : .modified
+    }
+
+    /// The line of the other side `plus` lines on from the one alongside `line` of `side`: the same line where both
+    /// sides agree, and in a change as far into the other side's lines as it has; past the end, the other side's
+    /// line count.
+    private static func otherLine(_ line: Int, plus: Int, of side: Side, _ doc: DiffDocument) -> Int {
+        let other = doc.buffer(side == .left ? .right : .left).lines.count
+        let segments = doc.segments
+        guard line < doc.buffer(side).lines.count, !segments.isEmpty else { return other }
+        func start(_ s: Segment, _ left: Bool) -> Int { left ? s.leftStart : s.rightStart }
+        // The last segment that starts at or before the line, which holds it (as in `virtualPosition`).
+        var lo = 0, hi = segments.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if start(segments[mid], side == .left) <= line { lo = mid } else { hi = mid - 1 }
+        }
+        let s = segments[lo]
+        let count = side == .left ? s.rightCount : s.leftCount
+        return min(other, start(s, side != .left) + min(max(0, line - start(s, side == .left) + plus), count))
+    }
+
+    /// The first line of the right side at or after a row of the unified view; past the last, the line count.
+    private static func rightLine(atRow row: Int, _ doc: DiffDocument) -> Int {
+        let data = doc.unifiedRows
+        var r = max(0, row)
+        while r < data.count, data[r].right < 0 { r += 1 }
+        return r < data.count ? Int(data[r].right) : doc.right.lines.count
+    }
 
     /// The folds for a document: unchanged runs, less `context` lines next to each change, that hold no line of
     /// `expanded` (lines of the right side unfolded by hand). A file without changes folds whole.

@@ -636,7 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Shifted punctuation must be given as the shifted character for AppKit to match it reliably.
-    private static let shifted: [String: String] = ["]": "}", "[": "{", ".": ">", ",": "<", "/": "?"]
+    private static let shifted: [String: String] = ["]": "}", "[": "{", ".": ">", ",": "<", "/": "?", "-": "_", "=": "+"]
 
     private func menu(for group: AppCommand.Group, _ commands: [AppCommand]) -> NSMenu {
         let menu = NSMenu()

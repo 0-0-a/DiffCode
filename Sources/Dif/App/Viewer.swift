@@ -376,6 +376,8 @@ final class ViewerModel: CodeCanvasDelegate {
     func reveal(line: Int) {
         guard let container, let doc = document, case .text = doc.content, !doc.right.lines.isEmpty else { return }
         let index = max(0, min(line - 1, doc.right.lines.count - 1))
+        // A line folded away comes out of its fold, caret or not (a file that cannot be edited has none).
+        container.canvas.unfold(line: index, side: .right)
         container.canvas.placeCaret(line: index)
         revealInMarkdown(line: index)
         container.canvas.focusLine = (.right, index)
@@ -415,6 +417,7 @@ final class ViewerModel: CodeCanvasDelegate {
         detachedFromFocus = false
         container.canvas.focusedHunk = index
         if let doc = document, doc.hunks.indices.contains(index) {
+            container.canvas.unfold(hunk: index)
             container.canvas.placeCaret(line: doc.hunks[index].rightStart)
             revealInMarkdown(line: doc.hunks[index].rightStart)
         }
@@ -511,6 +514,26 @@ final class ViewerModel: CodeCanvasDelegate {
         // The line at the top of the view stays there while the code around it folds or unfolds.
         let line = container.canvas.currentLineNumber() - 1
         container.canvas.foldsUnchanged = settings.foldUnchanged
+        container.updateDocumentSize()
+        container.scroll(toRow: container.canvas.row(forLine: line, side: .right), fraction: 0.3, animated: false)
+    }
+
+    // MARK: Folding code (#114)
+
+    /// Whether blocks of code can fold now: text is shown, and not only as rendered Markdown.
+    var canFoldCode: Bool { isTextDocument && markdownMode != .rendered }
+
+    func foldBlock() { container?.canvas.foldBlockAtCaret() }
+    func unfoldBlock() { container?.canvas.unfoldBlockAtCaret() }
+
+    /// Every block of code folds, or unfolds, at once; the line being looked at stays in view.
+    func foldAllBlocks() { keepingLineInView { $0.foldAllBlocks() } }
+    func unfoldAllBlocks() { keepingLineInView { $0.unfoldAllBlocks() } }
+
+    private func keepingLineInView(_ change: (CodeCanvasView) -> Void) {
+        guard let container else { return }
+        let line = container.canvas.currentLineNumber() - 1
+        change(container.canvas)
         container.updateDocumentSize()
         container.scroll(toRow: container.canvas.row(forLine: line, side: .right), fraction: 0.3, animated: false)
     }
