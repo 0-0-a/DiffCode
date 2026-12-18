@@ -20,6 +20,7 @@ pub mod math;
 pub mod mermaid;
 pub mod text_editing;
 pub mod diff;
+pub mod change_text;
 pub mod working_tree;
 pub mod gitignore;
 pub mod untrack;

@@ -2608,6 +2608,25 @@ impl App {
         self.show_toast(lf!("Copied {text}", "已复制 {text}"));
     }
 
+    /// "Copy This Change" (#115): change `index` of the diff on screen, as `git diff -U0` writes it (the file, the
+    /// lines on each side, `-` and `+` before the old and the new), to paste into a chat with an AI or a review.
+    pub fn copy_change(&mut self, index: usize) -> bool {
+        let (Some(text), Some(request)) = (self.viewer.change_text(index), &self.viewer.request) else { return false };
+        let name = request.path.rsplit('/').next().unwrap_or_default().to_string();
+        self.requests.push(PlatformRequest::Copy(text));
+        self.show_toast(lf!("Copied a change in {name}", "已复制 {name} 里的一处变更"));
+        true
+    }
+
+    /// The command: the change the caret is in (a click there puts it there), else the highlighted one (where F7
+    /// went, as Rollback Current Change takes it; the first change when a file opens).
+    pub fn copy_current_change(&mut self) {
+        let index = self.viewer.canvas.caret_hunk().or(self.viewer.focused_hunk());
+        if !index.is_some_and(|i| self.copy_change(i)) {
+            self.show_toast(l("No change is highlighted in the diff", "diff 里没有选中的变更"));
+        }
+    }
+
     pub fn reveal_in_explorer(&mut self) {
         let Some(path) = self.current_file_path() else { return };
         if crate::core::ssh::is_remote(&path) {
@@ -2735,9 +2754,16 @@ impl App {
     /// What the context menu of the file on screen offers in either view: its changes, its history, where else
     /// to open or find it.
     fn add_file_menu_items(&mut self, items: &mut Vec<MenuItem>) {
+        // The change under the pointer, as `git diff` writes it (#115): from any comparison, a commit's as well.
+        let copiable = self.context_hunk.filter(|&hunk| self.viewer.change_text(hunk).is_some());
+        if let Some(hunk) = copiable {
+            items.push(MenuItem::new(l("Copy This Change", "复制这一处变更"), move |app| {
+                app.copy_change(hunk);
+            }));
+        }
         if let Some(id) = self.selected {
             if let Some(change) = self.viewer_change(id) {
-                let mut added = false;
+                let mut added = copiable.is_some();
                 if self.viewer.can_revert_hunks() {
                     if let Some(hunk) = self.context_hunk {
                         items.push(MenuItem::new(l("Rollback This Change", "回滚这一处变更"), move |app| app.rollback_hunk(hunk)));
@@ -2760,8 +2786,12 @@ impl App {
                 if self.add_commit_pick_items(items, id) {
                     items.push(MenuItem::separator());
                 }
+            } else if copiable.is_some() {
+                items.push(MenuItem::separator());
             }
             self.add_history_items(items, id);
+        } else if copiable.is_some() {
+            items.push(MenuItem::separator());
         }
         if let Some(request) = &self.viewer.request {
             let (root, path) = (request.root.clone(), request.path.clone());
@@ -3414,5 +3444,113 @@ mod tests {
         app.present(Popup::Settings);
         app.dismiss_popup(true);
         assert_eq!(app.popup, None);
+    }
+
+    /// "Copy This Change" (#115): the menu of a change offers it, beside Rollback for a local change and on its own
+    /// for a commit's; it and the command (the change the caret is in) copy the change as `git diff -U0` writes it.
+    #[test]
+    fn a_change_is_copied_as_git_writes_it() {
+        use crate::canvas::TextSel;
+        use crate::core::diff::Side;
+        use crate::core::text_editing::TextPosition;
+
+        fn settle(app: &mut App) {
+            for _ in 0..300 {
+                app.viewer.tick();
+                if !app.viewer.is_loading && app.viewer.document().is_some() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("the diff did not load");
+        }
+        fn copied(app: &App) -> Option<&str> {
+            match app.requests.last() {
+                Some(PlatformRequest::Copy(text)) => Some(text.as_str()),
+                _ => None,
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "Test Author"], &["config", "user.email", "test@example.com"],
+                     &["config", "commit.gpgsign", "false"], &["config", "core.autocrlf", "false"]] {
+            git(&root, args);
+        }
+        std::fs::write(root.join("src/Cart.kt"), "class Cart {\n    fun total() = 0\n    fun count() = 1\n}\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "first"]);
+        std::fs::write(root.join("src/Cart.kt"), "class Cart {\n    fun total() = 1\n    fun count() = 1\n    fun empty() = true\n}\n").unwrap();
+
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let mut p = Project::new(1, root.clone());
+        p.refresh();
+        app.projects = vec![p];
+        app.next_project_id = 2;
+        app.selected = Some(1);
+        for _ in 0..300 {
+            app.tick();
+            app.drain_events();
+            if app.projects[0].has_loaded && !app.projects[0].is_refreshing {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.sync_viewer();
+        settle(&mut app);
+        assert_eq!(app.viewer.hunk_count(), 2);
+
+        let copy = l("Copy This Change", "复制这一处变更");
+        app.context_hunk = Some(1);
+        let mut items = app.viewer_context_menu();
+        let at = items.iter().position(|i| i.title == copy).expect("the menu of a change offers it");
+        assert_eq!(items[at + 1].title, l("Rollback This Change", "回滚这一处变更"));
+        (items[at].action.take().unwrap())(&mut app);
+        assert_eq!(copied(&app), Some("--- a/src/Cart.kt\n+++ b/src/Cart.kt\n@@ -3,0 +4 @@ class Cart {\n+    fun empty() = true\n"));
+        assert_eq!(app.toast.as_ref().map(|t| t.text.clone()), Some(l("Copied a change in Cart.kt", "已复制 Cart.kt 里的一处变更")));
+        // Not on a change: not offered.
+        app.context_hunk = None;
+        assert!(!app.viewer_context_menu().iter().any(|i| i.title == copy));
+
+        // The command: the change the caret is in, else the highlighted one, else none.
+        app.viewer.canvas.selection = Some(TextSel::caret(Side::Right, TextPosition::new(1, 4)));
+        app.copy_current_change();
+        assert_eq!(copied(&app), Some("--- a/src/Cart.kt\n+++ b/src/Cart.kt\n@@ -2 +2 @@ class Cart {\n-    fun total() = 0\n+    fun total() = 1\n"));
+        app.viewer.canvas.selection = Some(TextSel::caret(Side::Right, TextPosition::new(0, 0)));
+        app.viewer.canvas.focused_hunk = Some(1);
+        app.requests.clear();
+        app.copy_current_change();
+        assert_eq!(copied(&app), Some("--- a/src/Cart.kt\n+++ b/src/Cart.kt\n@@ -3,0 +4 @@ class Cart {\n+    fun empty() = true\n"));
+        app.viewer.canvas.focused_hunk = None;
+        app.requests.clear();
+        app.copy_current_change();
+        assert!(app.requests.is_empty());
+        assert_eq!(app.toast.as_ref().map(|t| t.text.clone()), Some(l("No change is highlighted in the diff", "diff 里没有选中的变更")));
+
+        // A commit's diff: offered on its own, nothing to roll back.
+        git(&root, &["commit", "-q", "-a", "-m", "second"]);
+        let rev = |name: &str| {
+            let out = Command::new("git").args(["rev-parse", name]).current_dir(&root).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let request = DiffRequest {
+            root: root.clone(),
+            path: "src/Cart.kt".into(),
+            old_path: None,
+            kind: Some(git::ChangeKind::Modified),
+            source: Source::Commit { hash: rev("HEAD"), parent: Some(rev("HEAD~1")) },
+            ignore_whitespace: false,
+            index_version: None,
+        };
+        app.viewer.open(request, None, false);
+        settle(&mut app);
+        app.context_hunk = Some(0);
+        let mut items = app.viewer_context_menu();
+        assert_eq!(items[0].title, copy);
+        assert!(items[1].separator, "a line under it");
+        assert!(!items.iter().any(|i| i.title == l("Rollback This Change", "回滚这一处变更")));
+        (items[0].action.take().unwrap())(&mut app);
+        assert_eq!(copied(&app), Some("--- a/src/Cart.kt\n+++ b/src/Cart.kt\n@@ -2 +2 @@ class Cart {\n-    fun total() = 0\n+    fun total() = 1\n"));
     }
 }

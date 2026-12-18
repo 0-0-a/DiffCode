@@ -30,6 +30,14 @@ enum TextCodec {
         return data.prefix(8000).contains(0)
     }
 
+    /// Whether the text's last line ends with a line break, in UTF-16 (after its byte order mark) as in the
+    /// 8-bit encodings.
+    static func endsWithNewline(_ data: Data) -> Bool {
+        if data.starts(with: [0xFF, 0xFE]) { return data.count >= 4 && data.suffix(2).elementsEqual([0x0A, 0x00]) }
+        if data.starts(with: [0xFE, 0xFF]) { return data.count >= 4 && data.suffix(2).elementsEqual([0x00, 0x0A]) }
+        return data.last == 0x0A
+    }
+
     /// Legacy Chinese sources are common enough to try before giving up.
     static let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
         CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))

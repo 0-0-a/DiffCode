@@ -244,6 +244,8 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("file.copyPath", l("Copy Path", "复制路径"), Icon::Copy, File, |a| a.copy_path(false)).key(Char('c'), CTRL_SHIFT),
         Command::new("file.copyReference", l("Copy Path with Line Number", "复制路径和行号"), Icon::Copy, File, |a| a.copy_path(true))
             .key(Char('c'), CTRL_ALT_SHIFT),
+        // #115: as `git diff` writes it, for a chat with an AI. No key of its own; one can be given in Settings (#74).
+        Command::new("file.copyChange", l("Copy Current Change", "复制当前这处变更"), Icon::Copy, File, |a| a.copy_current_change()),
         Command::new("app.settings", l("Settings…", "设置…"), Icon::Settings, File, |a| a.present(Popup::Settings)).key(Char('s'), CTRL_ALT).sep(),
         // View
         // Ctrl+B, as in VS Code and the AI coding tools (#69); the Markdown editor keeps it for bold while it has the keyboard.

@@ -296,6 +296,13 @@ enum DebugHooks {
             } else {
                 FileHandle.standardError.write(Data("viewermenu: \(menu.items.map { $0.isSeparatorItem ? "—" : $0.title })\n".utf8))
             }
+        case "copychange":
+            // "copychange:<hunk>": Copy This Change (#115), onto a pasteboard of the test's own, not the user's; printed.
+            let board = NSPasteboard(name: NSPasteboard.Name("app.dif.tests.copychange"))
+            let copied = store.copyChange(Int(argument) ?? 0, to: board)
+            let text = board.string(forType: .string) ?? "-"
+            board.releaseGlobally()
+            FileHandle.standardError.write(Data("copychange: copied=\(copied) toast=\(store.toast ?? "-")\n\(text)<<end\n".utf8))
         case "undo":
             store.undoEdit()
         case "find":

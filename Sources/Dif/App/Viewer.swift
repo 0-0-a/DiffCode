@@ -132,6 +132,14 @@ final class ViewerModel: CodeCanvasDelegate {
         return request.kind == .modified || request.kind == .renamed
     }
 
+    /// Change `index` of the diff on screen as `git diff -U0` writes it (#115), typing not yet written included:
+    /// "Copy This Change". Any comparison: a local change, a staged one, a commit's, one with another branch.
+    func changeText(_ index: Int) -> String? {
+        guard let request, let document, !isLoading else { return nil }
+        let typed = editor.flatMap { $0.document === document ? $0.format.finalNewline : nil }
+        return document.changeText(index, request: request, rightFinalNewline: typed)
+    }
+
     // MARK: Canvas attachment
 
     func attach(_ container: CodeScrollContainer) {

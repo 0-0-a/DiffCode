@@ -2737,6 +2737,17 @@ final class CodeCanvasView: NSView {
         }
     }
 
+    /// The change the caret is in, if it is in one.
+    func caretHunk() -> Int? {
+        guard let doc = document, case .text = doc.content, let sel = selection, let src = source(pane: sel.pane, row: sel.head.row)
+        else { return nil }
+        return doc.hunks.firstIndex { hunk in
+            let start = src.side == .left ? hunk.leftStart : hunk.rightStart
+            let count = src.side == .left ? hunk.leftCount : hunk.rightCount
+            return src.line >= start && src.line < start + count
+        }
+    }
+
     /// Remembers what the pointer is over, for the context menu that is about to be built.
     func noteContextMenu(_ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)

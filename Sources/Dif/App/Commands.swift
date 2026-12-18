@@ -180,6 +180,9 @@ extension AppStore {
                        key: "c", modifiers: [.command, .shift]) { [weak self] in self?.copyPath() },
             AppCommand(id: "file.copyReference", title: L("Copy Path with Line Number", "复制路径和行号"), symbol: "number", group: .file,
                        key: "c", modifiers: [.command, .shift, .option]) { [weak self] in self?.copyPath(withLine: true) },
+            // #115: as `git diff` writes it, for a chat with an AI. No key of its own; one can be given in Settings (#74).
+            AppCommand(id: "file.copyChange", title: L("Copy Current Change", "复制当前这处变更"), symbol: "doc.on.clipboard",
+                       group: .file) { [weak self] in self?.copyCurrentChange() },
 
             // View
             AppCommand(id: "view.projects", title: L("Sidebar", "侧边栏"), symbol: "sidebar.left", group: .view,

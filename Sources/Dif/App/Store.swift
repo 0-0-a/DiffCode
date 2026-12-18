@@ -1535,6 +1535,27 @@ final class AppStore {
         showToast(L("Copied \(text)", "已复制 \(text)"))
     }
 
+    /// "Copy This Change" (#115): change `index` of the diff on screen, as `git diff -U0` writes it (the file, the
+    /// lines on each side, `-` and `+` before the old and the new), to paste into a chat with an AI or a review.
+    @discardableResult
+    func copyChange(_ index: Int, to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let text = viewer.changeText(index), let request = viewer.request else { return false }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        let name = (request.path as NSString).lastPathComponent
+        showToast(L("Copied a change in \(name)", "已复制 \(name) 里的一处变更"))
+        return true
+    }
+
+    /// The command: the change the caret is in (a click there puts it there), else the highlighted one (where
+    /// F7 went, as Rollback Current Change takes it; the first change when a file opens).
+    func copyCurrentChange() {
+        guard let index = viewer.container?.canvas.caretHunk() ?? viewer.focusedHunk, copyChange(index) else {
+            showToast(L("No change is highlighted in the diff", "diff 里没有选中的变更"))
+            return
+        }
+    }
+
     func revealInFinder() {
         guard let url = currentFileURL, !url.isSSH else { return }
         if FileManager.default.fileExists(atPath: url.path) {
@@ -1568,8 +1589,13 @@ final class AppStore {
             menu.addItem(ClosureMenuItem(L("Copy", "复制")) { [weak self] in self?.viewer.container?.canvas.copy(nil) })
             menu.addItem(.separator())
         }
+        // The change under the pointer, as `git diff` writes it (#115): from any comparison, a commit's as well.
+        let copiable = viewer.container?.canvas.contextHunk.flatMap { viewer.changeText($0) != nil ? $0 : nil }
+        if let copiable {
+            menu.addItem(ClosureMenuItem(L("Copy This Change", "复制这一处变更")) { [weak self] in self?.copyChange(copiable) })
+        }
         if let project = currentProject, let change = viewerChange(in: project) {
-            var added = false
+            var added = copiable != nil
             if viewer.canRevertHunks, let hunk = viewer.container?.canvas.contextHunk {
                 menu.addItem(ClosureMenuItem(L("Rollback This Change", "回滚这一处变更")) { [weak self] in self?.rollbackHunk(hunk) })
                 added = true
@@ -1584,6 +1610,8 @@ final class AppStore {
             }
             if added { menu.addItem(.separator()) }
             if addCommitPickItems(to: menu, project: project) { menu.addItem(.separator()) }
+        } else if copiable != nil {
+            menu.addItem(.separator())
         }
         if let project = currentProject { addHistoryItems(to: menu, project: project) }
         if AppEnvironment.canOpenEditors, let request = viewer.request {

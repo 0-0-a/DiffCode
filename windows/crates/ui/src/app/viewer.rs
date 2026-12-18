@@ -252,6 +252,17 @@ impl Viewer {
         self.canvas.editor.is_some()
     }
 
+    /// Change `index` of the diff on screen as `git diff -U0` writes it (#115), typing not yet written included:
+    /// "Copy This Change". Any comparison: a local change, a staged one, a commit's, one with another branch.
+    pub fn change_text(&self, index: usize) -> Option<String> {
+        let (Some(request), Some(doc)) = (&self.request, self.document()) else { return None };
+        if self.is_loading {
+            return None;
+        }
+        // The editor is the document's own (a new document drops it); its last line break is the one typed.
+        doc.change_text(index, request, self.editor().map(|e| e.format().final_newline))
+    }
+
     /// True when single changes of the document can be put back: a local change with both sides present.
     /// Not a file in conflict: its conflicts have buttons of their own, which take a whole conflict at a time.
     pub fn can_revert_hunks(&self) -> bool {

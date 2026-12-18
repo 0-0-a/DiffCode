@@ -117,6 +117,21 @@ struct UnifiedRow {
 
 enum Side: Int { case left = 0, right = 1 }
 
+/// What `git diff` tells of a side of a comparison besides its lines (#115).
+struct SideFile: Equatable {
+    /// There is a file on this side: a new file has none on the left, a deleted one none on the right.
+    var exists = false
+    /// Its last line ends with a line break.
+    var finalNewline = false
+}
+
+extension SideFile {
+    /// For the bytes a side was read from; nil when there is no file there.
+    init(_ data: Data?) {
+        self.init(exists: data != nil, finalNewline: data.map(TextCodec.endsWithNewline) ?? false)
+    }
+}
+
 final class DiffDocument {
     enum Content {
         case text
@@ -139,6 +154,8 @@ final class DiffDocument {
     var loadMilliseconds: Double = 0
     /// Set when the right side is a file in the working tree: how to write it back, or why it cannot be.
     var editing: EditInfo?
+    /// The files the two sides of a comparison were read from, as "Copy This Change" names them (#115).
+    var leftFile = SideFile(), rightFile = SideFile()
 
     private var unifiedCache: [UnifiedRow]?
     var unifiedRows: [UnifiedRow] {
@@ -790,6 +807,8 @@ enum DiffLoader {
         let doc = DiffDocument(left: left, right: right, hunks: hunks, language: language)
         doc.editing = editing
         doc.note = note(hunks: hunks, old: oldData, new: newData, ignoreWhitespace: request.ignoreWhitespace)
+        doc.leftFile = SideFile(oldData)
+        doc.rightFile = SideFile(newData)
         return finish(doc)
     }
 

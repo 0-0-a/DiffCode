@@ -221,6 +221,22 @@ pub enum Content {
     Message { title: String, detail: String },
 }
 
+/// What `git diff` tells of a side of a comparison besides its lines (#115).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideFile {
+    /// There is a file on this side: a new file has none on the left, a deleted one none on the right.
+    pub exists: bool,
+    /// Its last line ends with a line break.
+    pub final_newline: bool,
+}
+
+impl SideFile {
+    /// For the bytes a side was read from; None when there is no file there.
+    pub fn of(data: Option<&[u8]>) -> Self {
+        SideFile { exists: data.is_some(), final_newline: data.is_some_and(text_codec::ends_with_newline) }
+    }
+}
+
 #[derive(Debug)]
 pub struct DiffDocument {
     pub left: TextBuffer,
@@ -238,6 +254,9 @@ pub struct DiffDocument {
     pub load_milliseconds: f64,
     /// Set when the right side is a file in the working tree: how to write it back, or why it cannot be.
     pub editing: Option<EditInfo>,
+    /// The files the two sides of a comparison were read from, as "Copy This Change" names them (#115).
+    pub left_file: SideFile,
+    pub right_file: SideFile,
     unified_cache: std::cell::OnceCell<Vec<UnifiedRow>>,
 }
 
@@ -258,6 +277,8 @@ impl DiffDocument {
             note: None,
             load_milliseconds: 0.0,
             editing: None,
+            left_file: SideFile::default(),
+            right_file: SideFile::default(),
             unified_cache: std::cell::OnceCell::new(),
         }
     }
@@ -1175,6 +1196,8 @@ fn build(request: &DiffRequest) -> DiffDocument {
     let mut doc = DiffDocument::new(left, right, hunks, language);
     doc.editing = editing;
     doc.note = note;
+    doc.left_file = SideFile::of(old_data.as_deref());
+    doc.right_file = SideFile::of(new_data.as_deref());
     finish(doc)
 }
 

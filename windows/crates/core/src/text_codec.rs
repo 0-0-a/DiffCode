@@ -38,6 +38,18 @@ pub struct EditableText {
     pub crlf: Option<Vec<bool>>,
 }
 
+/// Whether the text's last line ends with a line break, in UTF-16 (after its byte order mark) as in the 8-bit
+/// encodings.
+pub fn ends_with_newline(data: &[u8]) -> bool {
+    if data.starts_with(&[0xFF, 0xFE]) {
+        return data.len() >= 4 && data.ends_with(&[0x0A, 0x00]);
+    }
+    if data.starts_with(&[0xFE, 0xFF]) {
+        return data.len() >= 4 && data.ends_with(&[0x00, 0x0A]);
+    }
+    data.last() == Some(&b'\n')
+}
+
 /// Git's own heuristic: a NUL byte in the first 8000 bytes means binary.
 pub fn looks_binary(data: &[u8]) -> bool {
     if data.starts_with(&[0xFF, 0xFE]) || data.starts_with(&[0xFE, 0xFF]) {

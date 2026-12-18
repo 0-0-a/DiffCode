@@ -2827,6 +2827,19 @@ impl CodeCanvas {
         self.hunk_at(Point::new(p.x - self.bounds.x, p.y - self.bounds.y))
     }
 
+    /// The change the caret is in, if it is in one (#115).
+    pub fn caret_hunk(&self) -> Option<usize> {
+        let (doc, sel) = (self.doc.as_ref()?, self.selection?);
+        if !matches!(doc.content, Content::Text) {
+            return None;
+        }
+        let (side, line) = self.source(sel.pane, sel.head.row)?;
+        doc.hunks().iter().position(|h| {
+            let (start, count) = if side == Side::Left { (h.left_start, h.left_count) } else { (h.right_start, h.right_count) };
+            line >= start && line < start + count
+        })
+    }
+
     pub fn bounds(&self) -> Rect {
         self.bounds
     }
