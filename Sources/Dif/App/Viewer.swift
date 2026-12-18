@@ -114,6 +114,14 @@ final class ViewerModel: CodeCanvasDelegate {
     /// Export as HTML or PDF was picked on the Markdown page (#42).
     @ObservationIgnored var onExportMarkdown: ((MarkdownExportFormat) -> Void)?
 
+    // Tabs (#120).
+    /// The text on screen was typed in.
+    @ObservationIgnored var onEdit: (() -> Void)?
+    /// Another file is about to replace `request`, scrolled to `origin`.
+    @ObservationIgnored var onLeave: ((DiffRequest, CGPoint) -> Void)?
+    /// Where the next document goes back to, rather than its first change: a tab coming back.
+    @ObservationIgnored private var pendingOrigin: CGPoint?
+
     var canvasMode: CodeCanvasView.Mode { settings.unified ? .unified : .sideBySide }
 
     var isTextDocument: Bool {
@@ -167,8 +175,9 @@ final class ViewerModel: CodeCanvasDelegate {
 
     // MARK: Loading
 
-    /// Shows `request`. A request that is already on screen is left alone unless a line is given.
-    func open(_ request: DiffRequest, line: Int? = nil, preserveScroll: Bool = false) {
+    /// Shows `request`. A request that is already on screen is left alone unless a line is given. `origin`: where it
+    /// was scrolled to when it was left (a tab coming back).
+    func open(_ request: DiffRequest, line: Int? = nil, preserveScroll: Bool = false, origin: CGPoint? = nil) {
         if request == self.request {
             if let line, document != nil, !isLoading { reveal(line: line) } else if line != nil { pendingLine = line }
             return
@@ -190,6 +199,7 @@ final class ViewerModel: CodeCanvasDelegate {
                 return
             }
         }
+        pendingOrigin = line == nil && !preserveScroll ? origin : nil
         load(request, line: line, preserveScroll: preserveScroll)
     }
 
@@ -285,6 +295,9 @@ final class ViewerModel: CodeCanvasDelegate {
     private func load(_ request: DiffRequest, line: Int?, preserveScroll: Bool) {
         // Leaving the text, or reading it again: what was typed goes to the file first.
         saveEdits()
+        if let leaving = self.request, leaving != request, document != nil, !isLoading, let container {
+            onLeave?(leaving, container.scrollOrigin)
+        }
         self.request = request
         pendingLine = line
         loadTask?.cancel()
@@ -344,10 +357,15 @@ final class ViewerModel: CodeCanvasDelegate {
     /// Initial viewport: the requested line, else the first change (as IntelliJ does).
     private func position(_ doc: DiffDocument) {
         guard let container else { return }
+        let origin = pendingOrigin
+        pendingOrigin = nil
         container.whenLaidOut { [weak self, weak container] in
             guard let self, let container, self.document === doc else { return }
             self.detachedFromFocus = false
-            if let line = self.pendingLine {
+            if let origin, self.pendingLine == nil {
+                // A tab coming back: where it was left.
+                container.restore(origin: origin)
+            } else if let line = self.pendingLine {
                 self.pendingLine = nil
                 self.reveal(line: line)
             } else if !doc.hunks.isEmpty, case .text = doc.content, !doc.isPlainFile {

@@ -612,8 +612,12 @@ extension AppStore {
             for folder in FileTree.ancestors(of: destination) { project.treeExpanded.insert(folder) }
             project.treeSelectedID = isDirectory ? TreeRow.directoryID(destination) : TreeRow.fileID(destination)
             project.treeRevealToken += 1
-            if let shown = project.browsedPath, let now = moved(shown) {
+            // The tabs of what moved follow it (#120).
+            project.moveTabs(moved)
+            if project.followsList, let shown = project.browsedPath, let now = moved(shown) {
                 self.browse(now, in: project, line: nil)
+            } else if !project.followsList, project.id == self.selectedProjectID {
+                self.syncViewer()
             }
         })
     }

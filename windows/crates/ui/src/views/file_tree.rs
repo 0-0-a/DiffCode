@@ -196,7 +196,8 @@ pub fn file_tree(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut 
     }
     if let Some(i) = result.double_clicked {
         if !rows[i].is_directory {
-            open(app, id, &rows[i]);
+            // Its tab is kept open (#120), unless the program chosen in Settings takes the file.
+            app.open_from_tree(id, &rows[i].path, true);
         }
     }
     if let Some((i, at)) = result.menu {
@@ -253,15 +254,7 @@ fn active_guide(rows: &[TreeRow], selected: Option<&str>) -> Option<(usize, Stri
 
 /// Shows a file and hands it the keyboard.
 fn open(app: &mut App, id: ProjectId, row: &TreeRow) {
-    if let Some(p) = app.project_mut(id) {
-        p.tree_selected_id = Some(row.id.clone());
-    }
-    app.tree_selection_changed(id);
-    // In the program chosen for it in Settings, when there is one (#104).
-    if app.open_in_tree_app(id, &row.path) {
-        return;
-    }
-    app.focus_viewer();
+    app.open_from_tree(id, &row.path, false);
 }
 
 fn toggle(app: &mut App, id: ProjectId, row: &TreeRow) {

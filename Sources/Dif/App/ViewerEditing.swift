@@ -110,6 +110,7 @@ extension ViewerModel {
     // MARK: Canvas
 
     func canvasDidEdit(_ canvas: CodeCanvasView) {
+        onEdit?()
         syncMarkdown(takingCaret: true)
         updateDirty()
         refreshConflicts()

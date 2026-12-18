@@ -199,6 +199,55 @@ enum DebugHooks {
                 project.selectedChangeID = stagingRowID(argument, in: project)
                 store.changeSelectionChanged(project)
             }
+        case "pick":
+            // "pick:a.txt": a click on the row in the Changes list, as the list reports it (#120).
+            if let project = store.currentProject {
+                project.selectedChangeID = stagingRowID(argument, in: project)
+                store.pickedInChanges(project)
+                store.changeSelectionChanged(project)
+            }
+        case "dblclick":
+            // "dblclick:a.txt": a double-click on the row in the Changes list: its tab is kept open (#120).
+            if let project = store.currentProject {
+                project.selectedChangeID = stagingRowID(argument, in: project)
+                store.pickedInChanges(project)
+                store.changeSelectionChanged(project)
+                store.pinPreview()
+                store.focusViewer()
+            }
+        case "treedbl":
+            // "treedbl:src/a.txt": a double-click on the file tree's row; the app chosen for it in Settings wins (#104).
+            if let project = store.currentProject {
+                for directory in FileTree.ancestors(of: argument) { project.treeExpanded.insert(directory) }
+                store.openFromTree(argument, in: project, keep: true)
+            }
+        case "pin": store.pinPreview()
+        case "vtab", "vclose", "vpin", "vunpin", "vcloseothers", "vcloseright":
+            // "vtab:2": the third tab of the viewer clicked; "vclose:0" its × (#120).
+            if let project = store.currentProject, let index = Int(argument), project.viewerTabs.indices.contains(index) {
+                let id = project.viewerTabs[index].id
+                switch parts[0] {
+                case "vtab": store.activateTab(id, in: project)
+                case "vclose": store.closeTab(id, in: project)
+                case "vpin": store.pinTab(id, in: project)
+                case "vunpin": store.unpinTab(id, in: project)
+                case "vcloseothers": store.closeOtherTabs(id, in: project)
+                default: store.closeTabsToTheRight(id, in: project)
+                }
+            }
+        case "vcloseall": if let project = store.currentProject { store.closeAllTabs(in: project) }
+        case "vnext": store.stepTab(1)
+        case "vprev": store.stepTab(-1)
+        case "vtabs":
+            // The viewer's tabs: "*" the one on screen, "~" the preview tab, then what the viewer shows.
+            if let project = store.currentProject {
+                let tabs = project.viewerTabs.map { tab in
+                    (tab.id == project.activeTabID ? "*" : "") + (tab.pinned ? "" : "~") + tab.request.path
+                        + (tab.commit.map { "@" + $0.prefix(7) } ?? "")
+                }
+                FileHandle.standardError.write(Data(("vtabs: [\(tabs.joined(separator: ", "))] follows=\(project.followsList) "
+                    + "viewer=\(store.viewer.request?.path ?? "-") selected=\(project.selectedChangeID ?? "-") tree=\(project.treeSelectedID ?? "-")\n").utf8))
+            }
         case "staging": store.setStagingArea(argument != "off") // "staging:on|off" (#35)
         case "tick":
             // "tick:a.txt" or "tick:+a.txt": clicks a file's tick in the Changes list.

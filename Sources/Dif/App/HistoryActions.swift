@@ -303,7 +303,7 @@ extension AppStore {
     }
 
     func compareSelectionChanged(_ project: Project) {
-        guard project.id == selectedProjectID, project.tab == .changes, let comparison = project.comparison,
+        guard project.id == selectedProjectID, project.tab == .changes, project.followsList, let comparison = project.comparison,
               let id = project.compareSelectedID,
               let change = project.compareChanges.first(where: { ChangeRow.fileID($0) == id }) else { return }
         if project.browsedPath != change.path { project.browsedPath = nil }
@@ -313,12 +313,14 @@ extension AppStore {
 
     func showCompared(_ change: FileChange, with comparison: Comparison, in project: Project) {
         let request = project.request(compared: change, with: comparison, ignoreWhitespace: settings.ignoreWhitespace)
+        if keptTabTakes(request, in: project) { return }
         if request == viewer.request {
             viewer.reloadIfStale(base: comparison.base)
         } else {
             let sameFile = viewer.request?.path == request.path && viewer.request?.root == request.root
             viewer.open(request, preserveScroll: sameFile)
         }
+        notePreview(in: project)
     }
 
     /// The comparison list's part of `syncViewer`.
@@ -341,7 +343,7 @@ extension AppStore {
             showCompared(first, with: comparison, in: project)
         } else if !project.isLoadingCompare {
             project.compareSelectedID = nil
-            viewer.clear()
+            clearFollowed(project)
         }
     }
 

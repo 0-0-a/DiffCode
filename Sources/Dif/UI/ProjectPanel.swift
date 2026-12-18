@@ -167,7 +167,8 @@ struct ChangesList: View {
                              focusToken: store.listFocusToken,
                              onKey: { event, row in handleKey(event, row, rows) },
                              onDoubleClick: { row in
-                                 if row.file != nil { store.focusViewer() } else { toggle(row) }
+                                 // A file's row: its tab is kept open (#120), and the diff takes the keyboard.
+                                 if row.file != nil { store.pinPreview(); store.focusViewer() } else { toggle(row) }
                              },
                              menu: { row in rowMenu(row) },
                              dragURLs: { row in project.existingURLs(store.editTargets(for: row, in: project)) }) { row, _, _ in
@@ -524,7 +525,8 @@ struct ComparisonList: View {
                              focusToken: store.listFocusToken,
                              onKey: { event, row in handleKey(event, row, rows) },
                              onDoubleClick: { row in
-                                 if row.file != nil { store.focusViewer() } else { toggle(row) }
+                                 // A file's row: its tab is kept open (#120), and the diff takes the keyboard.
+                                 if row.file != nil { store.pinPreview(); store.focusViewer() } else { toggle(row) }
                              },
                              menu: { row in menu(row) },
                              dragURLs: { row in
@@ -1591,7 +1593,7 @@ private struct CommitDetail: View {
                              }
                          },
                          onDoubleClick: { row in
-                             if row.file != nil { store.focusViewer() } else { toggle(row) }
+                             if row.file != nil { store.pinPreview(); store.focusViewer() } else { toggle(row) }
                          },
                          menu: { row in
                              guard let file = row.file, let commit = project.selectedCommit else { return nil }

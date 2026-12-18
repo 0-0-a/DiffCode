@@ -352,6 +352,12 @@ pub fn default_commands(app: &App) -> Vec<Command> {
             }
         })
         .key(Key::Left, ALT),
+        // The files open above the viewer (#120), as an editor steps its tabs; a terminal with the keyboard keeps these
+        // keys for its own tabs (handle_shortcuts).
+        Command::new("nav.nextFileTab", l("Next File Tab", "下一个文件标签"), Icon::ArrowRight, Navigate, |a| a.step_viewer_tab(1))
+            .key(Key::Tab, CTRL),
+        Command::new("nav.prevFileTab", l("Previous File Tab", "上一个文件标签"), Icon::ArrowLeft, Navigate, |a| a.step_viewer_tab(-1))
+            .key(Key::Tab, CTRL_SHIFT),
         Command::new("nav.locate", l("Select Opened File in Tree", "在文件树中定位当前文件"), Icon::Target, Navigate, |a| a.locate_in_tree())
             .key(F(1), ALT),
         Command::new("view.ignoredFiles", l("Show Ignored Files in Tree", "在文件树中显示被忽略的文件"), Icon::Eye, View, |a| a.toggle_ignored_files()),
@@ -470,6 +476,7 @@ fn terminal_keeps(key: Key, mods: Modifiers) -> bool {
 fn ready(app: &App, id: &str) -> bool {
     match id {
         "nav.nextTab" | "nav.prevTab" => app.uses_tabs(),
+        "nav.nextFileTab" | "nav.prevFileTab" => app.can_step_viewer_tabs(),
         "view.closeFile" => app.viewer.request.is_some(),
         // Code folds where code shows: not in Markdown shown only as it reads.
         "view.foldBlock" | "view.unfoldBlock" | "view.foldAll" | "view.unfoldAll" => {

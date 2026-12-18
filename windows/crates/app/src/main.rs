@@ -124,7 +124,7 @@ fn main() {
     eprintln!("usage: DiffCode --gallery out.png [--dark] [--mouse x,y]");
     eprintln!("       DiffCode --math out.png [--dark]");
     eprintln!("       DiffCode --mermaid out.png [--file diagram.mmd] [--only name-prefix] [--width points] [--dark]");
-    eprintln!("       DiffCode --app out.png --project <repo>... [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--ctrlmouse x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--annotate] [--zh] [--dark]");
+    eprintln!("       DiffCode --app out.png --project <repo>... [--show quick|files|actions|branches|find|keymap|settings|graph|dialog|failure|log|search|goto|terminal|terminals|terminal-tabs] [--type text] [--key name] [--mouse x,y] [--click x,y] [--altclick x,y] [--ctrlclick x,y] [--ctrlmouse x,y] [--dclick x,y] [--rclick x,y] [--drag x,y:x,y] [--wheel x,y:dy] [--wait ms] [--open path] [--open-keep path] [--files-over x,y] [--size WxH] [--settings file.ini] [--single folder] [--annotate] [--zh] [--dark]");
     eprintln!("       DiffCode --diff out.png --root <repo> --path <file> [--commit <hash>] [--unified] [--edit] [--ticks] [--revert] [--wrap] [--fold context] [--blame] [--size WxH] [--line n] [--keys down,shift-end,...] [--drag x,y:x,y] [--click x,y] [--mouse x,y] [--toggle-wrap-at frame] [--resize WxH] [--timing] [--dark]");
 }
 
@@ -944,7 +944,12 @@ fn render_app(args: &[String], out: &str, dark: bool) {
     // or put the keyboard where the keys go next; `--wait ms` lets work in the background (a fetch) finish.
     let steps: Vec<(String, String)> = args
         .windows(2)
-        .filter(|w| matches!(w[0].as_str(), "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait" | "--ctrlmouse" | "--drop"))
+        .filter(|w| {
+            matches!(
+                w[0].as_str(),
+                "--type" | "--key" | "--click" | "--altclick" | "--ctrlclick" | "--dclick" | "--rclick" | "--drag" | "--drag-hold" | "--wheel" | "--wheel-hold" | "--wait" | "--ctrlmouse" | "--drop" | "--open" | "--open-keep"
+            )
+        })
         .map(|w| (w[0].clone(), w[1].clone()))
         .collect();
     for (kind, value) in steps {
@@ -994,6 +999,17 @@ fn render_app(args: &[String], out: &str, dark: bool) {
                 };
                 run(&mut app, &mut st, Some(Event::Key { key, mods, repeat: false }), false);
                 settle(&mut app, &mut st, &mut run, wait);
+            }
+            // `--open path`: a file of the project on screen opened from the tree, into the preview tab (#120);
+            // `--open-keep path` keeps its tab open, as a double-click does.
+            "--open" | "--open-keep" => {
+                if let Some(id) = app.selected {
+                    app.open_file(id, value.clone(), None);
+                    if kind == "--open-keep" {
+                        app.pin_preview();
+                    }
+                }
+                settle(&mut app, &mut st, &mut run, 800);
             }
             // `--drop a|b`: files and folders dropped on the window together, as from the file manager.
             "--drop" => {

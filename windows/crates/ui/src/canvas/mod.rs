@@ -177,6 +177,8 @@ pub enum InitialPosition {
     Change { last: bool },
     /// Keep the scroll position.
     Keep,
+    /// Where it was scrolled to when it was left: a tab coming back (#120).
+    Origin(Point),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -836,6 +838,11 @@ impl CodeCanvas {
 
     pub fn scroll_y(&self) -> f32 {
         self.origin.y
+    }
+
+    /// Where the viewport is: kept by a tab when it is left (#120).
+    pub fn scroll_origin(&self) -> Point {
+        self.origin
     }
 
     pub fn scroll_by(&mut self, dx: f32, dy: f32) {
@@ -2222,6 +2229,10 @@ impl CodeCanvas {
                 }
             }
             InitialPosition::Line(line) => self.reveal_line(ui, line),
+            InitialPosition::Origin(origin) => {
+                self.origin = origin;
+                self.clamp_scroll();
+            }
             InitialPosition::Change { last } => {
                 let Some(doc) = &self.doc else { return };
                 if !doc.hunks().is_empty() && matches!(doc.content, Content::Text) && !doc.is_plain_file {

@@ -41,6 +41,7 @@ pub mod terminal;
 pub mod themes;
 pub mod update;
 pub mod viewer;
+pub mod viewer_tabs;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -323,6 +324,8 @@ pub struct App {
     pub tree_drag: Option<file_tree::TreeDrag>,
     /// The projects as tabs along the top (#64): the row's state.
     pub tabs: project_tabs::TabsState,
+    /// The row of files open above the viewer (#120).
+    pub viewer_strip: viewer_tabs::StripState,
     /// The height of that row this frame (0 without it).
     pub tabs_height: f32,
     /// The widget with the keyboard, as of the start of this frame.
@@ -460,6 +463,7 @@ impl App {
             focus_request: None,
             tree_drag: None,
             tabs: Default::default(),
+            viewer_strip: Default::default(),
             tabs_height: 0.0,
             focus: None,
             focus_before_popup: None,
@@ -850,6 +854,9 @@ impl App {
                     self.open_file(id, path, None);
                 }
             }
+            // Typing in the preview tab keeps it open (#120); each tab comes back scrolled where it was left.
+            ViewerEvent::Edited => self.pin_preview(),
+            ViewerEvent::Left(request, origin) => self.note_tab_origin(&request, origin),
         }
     }
 
@@ -1750,12 +1757,21 @@ impl App {
                 return;
             }
             p.viewer_closed = None;
+            // A tab chosen on its own (#120): a file kept open, or the preview tab clicked. The lists' picks wait.
+            if !p.follows_list {
+                self.show_active_tab(id, None);
+                return;
+            }
         }
         // A file as a commit had it, from the Annotate column (#119): it stays until something else is picked.
         if let Some(request) = self.project(id).and_then(|p| p.revision_view.clone()) {
+            if self.kept_tab_takes(&request, id, None) {
+                return;
+            }
             if self.viewer.request.as_ref() != Some(&request) {
                 self.viewer.open(request, None, false);
             }
+            self.note_preview(id);
             return;
         }
         let head = self.project(id).and_then(|p| p.status.head_oid.clone());
@@ -1772,6 +1788,9 @@ impl App {
             } else {
                 // The same file, as a diff while it has local changes (an agent or an editor touched it) and as a
                 // plain file once it has none.
+                if self.kept_tab_takes(&request, id, None) {
+                    return;
+                }
                 self.mark_in_changes(&path, id);
                 if Some(&request) == self.viewer.request.as_ref() {
                     self.viewer.reload_if_stale(head);
@@ -1779,6 +1798,7 @@ impl App {
                     let same = self.viewer.request.as_ref().is_some_and(|r| r.path == path && r.root == request.root);
                     self.viewer.open(request, None, same);
                 }
+                self.note_preview(id);
                 return;
             }
         }
@@ -1824,7 +1844,7 @@ impl App {
                     let (loaded, url) = (p.has_loaded, p.url.clone());
                     self.project_mut(id).expect("project").selected_change_id = None;
                     if loaded || self.viewer.request.as_ref().is_none_or(|r| r.root != url) {
-                        self.viewer.clear();
+                        self.clear_followed(id);
                     }
                 }
             }
@@ -1839,12 +1859,17 @@ impl App {
                     Some(p.request_in_commit(change, commit, ignore_ws))
                 });
                 match shown {
-                    Some(request) => self.viewer.open(request, None, false),
+                    Some(request) => {
+                        if !self.kept_tab_takes(&request, id, None) {
+                            self.viewer.open(request, None, false);
+                            self.note_preview(id);
+                        }
+                    }
                     None => {
                         // Keep showing the previous commit's diff while the next one loads.
                         let showing_commit = self.viewer.request.as_ref().is_some_and(|r| r.root == p.url && matches!(r.source, Source::Commit { .. }));
                         if !showing_commit || p.selected_commit().is_none() {
-                            self.viewer.clear();
+                            self.clear_followed(id);
                         }
                     }
                 }
@@ -1855,14 +1880,18 @@ impl App {
     fn show_change(&mut self, change: &FileChange, id: ProjectId) {
         let Some(p) = self.project(id) else { return };
         let request = p.request_for(change, self.settings.ignore_whitespace);
+        let head = p.status.head_oid.clone();
+        if self.kept_tab_takes(&request, id, None) {
+            return;
+        }
         if Some(&request) == self.viewer.request.as_ref() {
-            let head = p.status.head_oid.clone();
             self.viewer.reload_if_stale(head);
         } else {
             // Same file, different status (e.g. untracked → added): keep the reader's place.
             let same = self.viewer.request.as_ref().is_some_and(|r| r.path == request.path && r.root == request.root);
             self.viewer.open(request, None, same);
         }
+        self.note_preview(id);
     }
 
     pub fn change_selection_changed(&mut self, id: ProjectId) {
@@ -1876,7 +1905,10 @@ impl App {
         let Some(sel) = p.selected_change_id.clone() else { return };
         let Some(change) = p.changes().iter().find(|c| ChangeRow::change_id(c) == sel).cloned() else { return };
         self.leave_loose_file();
-        self.project_mut(id).expect("project").revision_view = None;
+        let p = self.project_mut(id).expect("project");
+        p.revision_view = None;
+        // A pick: the viewer follows the list again, in the preview tab (#120).
+        p.follows_list = true;
         let p = self.project(id).expect("project");
         // Picking another change ends browsing; the highlight following the browsed file does not.
         if p.browsed_path.as_deref() != Some(change.path.as_str()) {
@@ -1901,6 +1933,9 @@ impl App {
             return;
         }
         self.leave_loose_file();
+        if let Some(p) = self.project_mut(id) {
+            p.follows_list = true;
+        }
         self.sync_viewer();
         if self.project(id).is_some_and(|p| p.browsed_path.is_none()) {
             if let Some(path) = self.viewer.request.as_ref().map(|r| r.path.clone()) {
@@ -1913,12 +1948,13 @@ impl App {
     pub fn picked_in_log(&mut self, id: ProjectId, commit_changed: bool) {
         self.leave_loose_file();
         let Some(p) = self.project_mut(id) else { return };
-        if p.browsed_path.is_none() && p.revision_view.is_none() {
+        if p.browsed_path.is_none() && p.revision_view.is_none() && p.follows_list {
             return;
         }
-        // (Ends a file at a commit opened from the Annotate column too.)
+        // (Ends a file at a commit opened from the Annotate column too, and a tab chosen on its own, #120.)
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         // A click on the row that is already selected changes nothing, so nothing else would bring its diff back.
         if commit_changed {
             self.commit_selection_changed(id);
@@ -2043,6 +2079,7 @@ impl App {
                 p.tab = tab;
                 p.browsed_path = None;
                 p.revision_view = None;
+                p.follows_list = true;
                 self.sync_viewer();
             }
         }
@@ -2103,6 +2140,9 @@ impl App {
     /// Moves to the next/previous file in the active list. Returns false at either end.
     pub fn step_file(&mut self, delta: i32) -> bool {
         let (Some(id), Some(target)) = (self.selected, self.file_step_target(delta)) else { return false };
+        if let Some(p) = self.project_mut(id) {
+            p.follows_list = true;
+        }
         match target {
             FileStep::Group(member, change) => self.show_in_group(member, &change),
             FileStep::Tree { id: row, .. } => {
@@ -2169,6 +2209,16 @@ impl App {
         if self.viewer.request.is_none() || !self.viewer.save_edits() {
             return;
         }
+        // Its tab (#120): with others open, the one next to it shows.
+        if let Some(tab) = self.project(id).and_then(|p| p.active_tab) {
+            self.close_viewer_tab(id, tab);
+            return;
+        }
+        self.close_shown_file(id);
+    }
+
+    /// The file on screen goes, and the viewer stays empty until a file is picked again (#87).
+    pub(super) fn close_shown_file(&mut self, id: ProjectId) {
         let Some(p) = self.project_mut(id) else { return };
         // What had the file on screen picked lets go of it, so that picking it again opens it.
         p.revision_view = None;
@@ -2196,13 +2246,20 @@ impl App {
         if let Some(p) = self.project_mut(id) {
             p.browsed_path = Some(path.clone());
             p.revision_view = None;
+            // Into the preview tab (#120), or the tab kept open that has it.
+            p.follows_list = true;
         }
         self.viewer.set_base_stamp(head);
-        self.mark_in_changes(&path, id);
         let Some(p) = self.project(id) else { return };
         let request = self.worktree_request(&path, p);
+        if self.kept_tab_takes(&request, id, line) {
+            return;
+        }
+        self.mark_in_changes(&path, id);
+        let Some(p) = self.project(id) else { return };
         let same = self.viewer.request.as_ref().is_some_and(|r| r.path == path && r.root == p.url);
         self.viewer.open(request, line, same && line.is_none());
+        self.note_preview(id);
     }
 
     pub fn note_recent(&mut self, id: ProjectId, path: &str) {

@@ -90,8 +90,11 @@ extension AppStore {
         let request = DiffRequest(root: project.url, path: path.isEmpty ? current.path : path, oldPath: nil, kind: nil,
                                   source: .revision(hash: hash))
         project.browsedPath = nil
+        // Into the preview tab (#120), or the tab kept open that has it.
+        if keptTabTakes(request, in: project, line: line.map { $0 + 1 }) { return }
         project.revisionView = request
         viewer.open(request, line: line.map { $0 + 1 })
+        notePreview(in: project)
     }
 
     /// Annotate Previous Revision: the file as it was just before the line's commit (the commit and path git blame

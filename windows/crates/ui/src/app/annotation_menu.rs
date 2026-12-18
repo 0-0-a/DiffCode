@@ -67,6 +67,7 @@ impl App {
         p.log_query.set_text("");
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = Some(hash.clone());
@@ -127,9 +128,16 @@ impl App {
         };
         let Some(p) = self.project_mut(id) else { return };
         p.browsed_path = None;
-        p.revision_view = Some(request.clone());
+        p.revision_view = None;
+        p.follows_list = true;
         p.viewer_closed = None;
+        // Into the preview tab (#120), or the tab kept open that has it.
+        if self.kept_tab_takes(&request, id, line.map(|l| l + 1)) {
+            return;
+        }
+        self.project_mut(id).expect("project").revision_view = Some(request.clone());
         self.viewer.open(request, line.map(|l| l + 1), false);
+        self.note_preview(id);
     }
 
     /// Annotate Previous Revision: the file as it was just before the line's commit (the commit and path git blame
@@ -162,7 +170,23 @@ impl App {
     /// A row of a list was picked, the one already selected too: a file at a commit opened from the Annotate column
     /// (#119) makes way for what the list has picked.
     pub fn picked_in_list(&mut self, id: ProjectId) {
-        if self.project_mut(id).and_then(|p| p.revision_view.take()).is_some() {
+        let Some(p) = self.project_mut(id) else { return };
+        let had_revision = p.revision_view.take().is_some();
+        // A tab chosen on its own makes way for the pick too (#120), even the row already highlighted for it.
+        let had_tab = !p.follows_list;
+        if had_tab {
+            p.follows_list = true;
+            let picked = match p.tab {
+                ProjectTab::Changes if p.comparison.is_some() => p.compare_selected_id.clone(),
+                ProjectTab::Changes => p.selected_change_id.clone(),
+                ProjectTab::Log => None,
+            };
+            let picked = picked.filter(|s| s.starts_with("f:")).map(|s| ChangeRow::path_of(&s).to_string());
+            if picked.is_none() || p.browsed_path != picked {
+                p.browsed_path = None;
+            }
+        }
+        if had_revision || had_tab {
             self.sync_viewer();
         }
     }

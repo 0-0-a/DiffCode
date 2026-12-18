@@ -515,8 +515,12 @@ impl App {
             p.tree_selected_id =
                 Some(if is_directory { super::file_tree::TreeRow::directory_id(&destination) } else { super::file_tree::TreeRow::file_id(&destination) });
             p.tree_reveal = true;
-            if let Some(now) = p.browsed_path.clone().and_then(|shown| moved(&shown)) {
+            // The tabs of what moved follow it (#120).
+            p.move_tabs(moved);
+            if let Some(now) = p.browsed_path.clone().filter(|_| p.follows_list).and_then(|shown| moved(&shown)) {
                 app.browse(now, id, None);
+            } else if !p.follows_list && app.selected == Some(id) {
+                app.sync_viewer();
             }
         };
         self.perform_then(failure, String::new(), vec![(id, work)], Some(Box::new(done)));
@@ -751,12 +755,13 @@ impl App {
             }
             next.cloned()
         })();
-        let (selected, tab) = (self.selected, p.tab);
+        let (selected, tab, follows) = (self.selected, p.tab, p.follows_list);
         let p = self.project_mut(id).expect("project");
         if let Some(next) = next {
             p.selected_change_id = Some(next);
             p.selected_change_ids = p.selected_change_id.iter().cloned().collect();
-            if selected == Some(id) && tab == ProjectTab::Changes {
+            // Not while a tab chosen on its own is on screen (#120): it stays.
+            if selected == Some(id) && tab == ProjectTab::Changes && follows {
                 self.change_selection_changed(id);
             }
         } else {

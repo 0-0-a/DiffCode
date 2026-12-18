@@ -125,6 +125,7 @@ impl App {
         p.log_author = None;
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = None;

@@ -225,6 +225,7 @@ impl App {
         }
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         if let Some(r) = &row {
             p.selected_change_id = Some(r.clone());
             p.selected_change_ids = [r.clone()].into_iter().collect();

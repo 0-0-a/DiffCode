@@ -67,6 +67,10 @@ pub enum ViewerEvent {
     OpenAddress(String),
     /// A link of the Markdown on screen to a file of its repository, by its path from the root.
     OpenRepositoryFile(String),
+    /// The text on screen was typed in (#120).
+    Edited,
+    /// Another file replaced this one, which was scrolled to the point (#120).
+    Left(DiffRequest, Point),
 }
 
 struct UnsavedText {
@@ -112,6 +116,8 @@ pub struct Viewer {
 
     load_generation: u64,
     pending_line: Option<usize>,
+    /// Where the next document goes back to, rather than its first change: a tab coming back (#120).
+    pending_origin: Option<Point>,
     pub land_on_last_hunk: bool,
     detached_from_focus: bool,
     armed: Option<(i32, Instant)>,
@@ -177,6 +183,7 @@ impl Default for Viewer {
             find_focus_request: false,
             load_generation: 0,
             pending_line: None,
+            pending_origin: None,
             land_on_last_hunk: false,
             detached_from_focus: false,
             armed: None,
@@ -302,6 +309,11 @@ impl Viewer {
 
     /// Shows `request`. A request that is already on screen is left alone unless a line is given.
     pub fn open(&mut self, request: DiffRequest, line: Option<usize>, preserve_scroll: bool) {
+        self.open_at(request, line, preserve_scroll, None);
+    }
+
+    /// `open`, scrolled back to `origin`: where a tab's file was when it was left (#120).
+    pub fn open_at(&mut self, request: DiffRequest, line: Option<usize>, preserve_scroll: bool, origin: Option<Point>) {
         if Some(&request) == self.request.as_ref() {
             if let Some(line) = line {
                 if self.document().is_some() && !self.is_loading {
@@ -335,6 +347,7 @@ impl Viewer {
                 }
             }
         }
+        self.pending_origin = origin.filter(|_| line.is_none() && !preserve_scroll);
         self.load(request, line, preserve_scroll);
     }
 
@@ -452,6 +465,11 @@ impl Viewer {
     fn load(&mut self, request: DiffRequest, line: Option<usize>, preserve_scroll: bool) {
         // Leaving the text, or reading it again: what was typed goes to the file first.
         self.save_edits();
+        if let Some(leaving) = self.request.clone().filter(|r| *r != request) {
+            if self.document().is_some() && !self.is_loading {
+                self.events.push(ViewerEvent::Left(leaving, self.canvas.scroll_origin()));
+            }
+        }
         self.request = Some(request.clone());
         self.pending_line = line;
         self.load_generation += 1;
@@ -516,11 +534,13 @@ impl Viewer {
             }
         } else {
             self.detached_from_focus = false;
+            let origin = self.pending_origin.take();
             match self.pending_line.take() {
                 Some(line) => {
                     self.canvas.position_when_laid_out(InitialPosition::Line(line));
                     self.detached_from_focus = true;
                 }
+                None if origin.is_some() => self.canvas.position_when_laid_out(InitialPosition::Origin(origin.unwrap_or_default())),
                 None => self.canvas.position_when_laid_out(InitialPosition::Change { last: self.land_on_last_hunk }),
             }
             self.land_on_last_hunk = false;
@@ -1114,6 +1134,8 @@ impl Viewer {
     }
 
     fn did_edit(&mut self) {
+        // Typing in the preview tab keeps it open (#120).
+        self.events.push(ViewerEvent::Edited);
         self.update_dirty();
         self.refresh_conflicts();
         self.schedule_save();

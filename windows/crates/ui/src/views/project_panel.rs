@@ -610,7 +610,9 @@ fn changes_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut d
         app.drag_changes(&rows[i].id, id);
     }
     if let Some(i) = result.double_clicked {
+        // A file's row: its tab is kept open (#120), and the diff takes the keyboard.
         if rows[i].file().is_some() {
+            app.pin_preview();
             app.focus_viewer();
         } else if let Some(p) = app.project_mut(id) {
             toggle_collapsed(&mut p.collapsed, &rows[i]);
@@ -1213,6 +1215,7 @@ fn comparison_list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mu
     }
     if let Some(i) = result.double_clicked {
         if rows[i].file().is_some() {
+            app.pin_preview();
             app.focus_viewer();
         } else if let Some(p) = app.project_mut(id) {
             toggle_collapsed(&mut p.compare_collapsed, &rows[i]);
@@ -1506,7 +1509,7 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
     if changed {
         // Back to following the Log, then the commit's files and message (`picked_in_log` loads them only when a
         // browsed file was on screen).
-        let browsing = app.project(id).is_some_and(|p| p.browsed_path.is_some() || p.revision_view.is_some());
+        let browsing = app.project(id).is_some_and(|p| p.browsed_path.is_some() || p.revision_view.is_some() || !p.follows_list);
         app.picked_in_log(id, true);
         if !browsing {
             app.commit_selection_changed(id);
@@ -2004,7 +2007,7 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
     }
     if changed {
         // As above: the file's diff, which `picked_in_log` shows only when a browsed file was on screen.
-        let browsing = app.project(id).is_some_and(|p| p.browsed_path.is_some() || p.revision_view.is_some());
+        let browsing = app.project(id).is_some_and(|p| p.browsed_path.is_some() || p.revision_view.is_some() || !p.follows_list);
         app.picked_in_log(id, false);
         if !browsing {
             app.commit_file_selection_changed(id);
@@ -2014,6 +2017,7 @@ fn commit_detail(app: &mut App, vs: &mut ViewState, ui: &mut Ui, id: ProjectId, 
     }
     if let Some(i) = result.double_clicked {
         if rows[i].file().is_some() {
+            app.pin_preview();
             app.focus_viewer();
         } else if let Some(p) = app.project_mut(id) {
             toggle_collapsed(&mut p.commit_collapsed, &rows[i]);

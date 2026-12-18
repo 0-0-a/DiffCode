@@ -154,6 +154,7 @@ fn list(app: &mut App, vs: &mut ViewState, ui: &mut Ui, folder: &Path, rows: Vec
     }
     if let Some(i) = result.double_clicked {
         if rows[i].file().is_some() {
+            app.pin_preview();
             app.focus_viewer();
         } else {
             app.toggle_group_row(&rows[i]);

@@ -42,7 +42,14 @@ pub fn viewer_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &m
     ui.fill(rect, t.window);
     let mut area = rect;
     let header = area.take_top(t.s(38.0));
-    viewer_header(app, ui, id, header);
+    // Two or more files open (#120): the header's line is their tabs, and the one on screen's path and counts go on a
+    // line under it.
+    let tabbed = app.tabbed_project().filter(|p| Some(*p) == id);
+    viewer_header(app, ui, id, header, tabbed);
+    if tabbed.is_some() && app.viewer.request.is_some() {
+        let line = area.take_top(t.s(24.0));
+        tab_detail_line(app, ui, line);
+    }
     ui.hline(area.x, area.y, area.w, t.hairline);
     area.take_top(1.0);
     // A terminal dragged up over the viewer may leave it only its header (#99): what is under the header is cut off
@@ -234,7 +241,7 @@ fn text_content(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, area: R
 
 // MARK: - Header
 
-fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) {
+fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect, tabbed: Option<ProjectId>) {
     let t = ui.theme;
     let cy = rect.center().y;
     let size = Size::new(t.s(26.0), t.s(24.0));
@@ -359,8 +366,8 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) 
                 }
             }
         }
-        // Closes the file on screen (#87), as the terminal's ✕ closes its tab.
-        if fits(right, 1.0) {
+        // Closes the file on screen (#87), as the terminal's ✕ closes its tab; with tabs, their own ✕ do.
+        if tabbed.is_none() && fits(right, 1.0) {
             let r = next(&mut right);
             let hover = ui.interact(Id::new("viewer-close"), r);
             if hover.hovered {
@@ -378,6 +385,10 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) 
     // The file, from the left.
     let mut x = rect.x + t.s(14.0);
     let end = right - t.s(8.0);
+    if let Some(pid) = tabbed {
+        tab_strip(app, ui, pid, Rect::new(rect.x + t.s(8.0), rect.y, (end - rect.x - t.s(8.0)).max(0.0), rect.h));
+        return;
+    }
     let Some(request) = app.viewer.request.clone() else {
         if let Some(p) = id.and_then(|id| app.project(id)) {
             ui.label(Rect::new(x, rect.y, (end - x).max(0.0), rect.h), &p.name, t.font_w(13.0, Weight::Medium), t.text2);
@@ -527,6 +538,318 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) 
     if let Some(d) = difference {
         ui.label(Rect::new(x, rect.y, (end - x).max(0.0), rect.h), &d, small, t.text3);
     }
+}
+
+// MARK: - Tabs (#120)
+
+const TAB_LEAST: f32 = 64.0;
+const TAB_MOST: f32 = 260.0;
+const TAB_GAP: f32 = 2.0;
+
+/// The files open above the viewer, in a row that scrolls sideways when they do not fit; the one on screen is kept in
+/// view. A click shows a tab, a double-click keeps the preview tab open, the middle button or its ✕ closes it.
+fn tab_strip(app: &mut App, ui: &mut Ui, id: ProjectId, area: Rect) {
+    let t = ui.theme;
+    let Some(p) = app.project(id) else { return };
+    let tabs = p.viewer_tabs.clone();
+    let active = p.active_tab;
+    let names = crate::app::viewer_tabs::tab_names(&tabs);
+    let dirty = app.viewer.is_dirty;
+    let name_font = |pinned: bool, on: bool| {
+        let f = t.font_w(12.0, if on { Weight::Semibold } else { Weight::Medium });
+        if pinned {
+            f
+        } else {
+            f.italic()
+        }
+    };
+    let hash_font = t.mono(10.5);
+    let folder_font = t.font(11.0);
+    let close_w = t.s(18.0);
+    let widths: Vec<f32> = tabs
+        .iter()
+        .zip(&names)
+        .map(|(tab, (name, folder))| {
+            let on = Some(tab.id) == active;
+            let mut w = t.s(9.0) + t.s(16.0) + t.s(5.0) + ui.text_width(name, name_font(tab.pinned, on)).ceil();
+            if let Some(hash) = tab.commit() {
+                w += t.s(5.0) + ui.text_width(&format!("@ {}", &hash[..hash.len().min(7)]), hash_font).ceil();
+            }
+            if let Some(folder) = folder {
+                w += t.s(5.0) + ui.text_width(folder, folder_font).ceil().min(t.s(110.0));
+            }
+            (w + t.s(4.0) + close_w + t.s(4.0)).clamp(t.s(TAB_LEAST), t.s(TAB_MOST))
+        })
+        .collect();
+    let lefts: Vec<f32> = widths
+        .iter()
+        .scan(0.0, |x, w| {
+            let at = *x;
+            *x += w + t.s(TAB_GAP);
+            Some(at)
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + t.s(TAB_GAP) * widths.len().saturating_sub(1) as f32;
+    let most = (total - area.w).max(0.0);
+    if let Some(delta) = ui.scroll_target(Id::new("viewer-tabs-scroll"), area) {
+        app.viewer_strip.scroll += if delta.x.abs() > delta.y.abs() { delta.x } else { delta.y };
+    }
+    // Another tab on screen: the row scrolls to it.
+    if active != app.viewer_strip.revealed {
+        if let Some(i) = tabs.iter().position(|tab| Some(tab.id) == active) {
+            app.viewer_strip.scroll = app.viewer_strip.scroll.min(lefts[i]).max(lefts[i] + widths[i] - area.w);
+        }
+        app.viewer_strip.revealed = active;
+    }
+    app.viewer_strip.scroll = app.viewer_strip.scroll.clamp(0.0, most);
+    let offset = app.viewer_strip.scroll;
+
+    enum Did {
+        Show(u64),
+        Keep(u64),
+        Close(u64),
+        Menu(usize, Point),
+    }
+    let mut did: Option<Did> = None;
+    ui.clipped(area, |ui| {
+        for (i, tab) in tabs.iter().enumerate() {
+            let r = Rect::new(area.x + lefts[i] - offset, area.y, widths[i], area.h);
+            if r.right() < area.x || r.x > area.right() {
+                continue;
+            }
+            let on = Some(tab.id) == active;
+            let pill = r.inset_xy(0.0, t.s(6.0));
+            let hit = ui.interact(Id::new("viewer-tab").with(tab.id), pill);
+            let close_id = Id::new("viewer-tab-close").with(tab.id);
+            let hovered = hit.hovered || ui.is_hovered(close_id);
+            let fill = if on { t.selection } else if hovered { t.hover } else { Color::TRANSPARENT };
+            if fill.a > 0.0 {
+                ui.round(pill, t.s(6.0), fill);
+            }
+            let cy = pill.center().y;
+            components::file_icon(ui, Rect::new(pill.x + t.s(9.0), pill.y, t.s(16.0), pill.h), &tab.request.path, 12.0);
+            // From the right: the ✕ (or, typed and not yet written, a dot), then the name and what goes with it.
+            let close = Rect::new(pill.right() - t.s(4.0) - close_w, cy - close_w / 2.0, close_w, close_w);
+            let unsaved = on && dirty;
+            if hovered || on || unsaved {
+                let c = ui.interact(close_id, close);
+                if c.hovered {
+                    ui.round(close, t.s(4.0), t.text.alpha(0.1));
+                }
+                if unsaved && !c.hovered {
+                    let d = t.s(7.0);
+                    ui.painter.fill_ellipse(close.center(), d / 2.0, d / 2.0, t.text2);
+                    ui.tooltip(&c, &l("Not saved yet · saved when you pause, or with Ctrl+S", "尚未写入 · 停止输入片刻后自动保存，或按 Ctrl+S"));
+                } else {
+                    ui.icon(Icon::Dismiss, close.inset(t.s(4.5)), if c.hovered { t.text } else { t.text2 });
+                    ui.tooltip(&c, &app.tip(l("Close", "关闭"), "view.closeFile"));
+                }
+                if c.clicked {
+                    did = Some(Did::Close(tab.id));
+                }
+            }
+            let mut x = pill.x + t.s(9.0) + t.s(16.0) + t.s(5.0);
+            let end = close.x - t.s(4.0);
+            let (name, folder) = &names[i];
+            let font = name_font(tab.pinned, on);
+            let w = ui.text_width(name, font).ceil().min((end - x).max(0.0));
+            ui.label_with(Rect::new(x, pill.y, w + 1.0, pill.h), name, font, t.status(tab.request.kind), Align::Left, Overflow::Ellipsis);
+            x += w + t.s(5.0);
+            if let Some(hash) = tab.commit() {
+                let text = format!("@ {}", &hash[..hash.len().min(7)]);
+                let w = ui.text_width(&text, hash_font).ceil().min((end - x).max(0.0));
+                if w > t.s(12.0) {
+                    ui.label_with(Rect::new(x, pill.y, w + 1.0, pill.h), &text, hash_font, t.text2, Align::Left, Overflow::Clip);
+                    x += w + t.s(5.0);
+                }
+            }
+            if let Some(folder) = folder {
+                let w = ui.text_width(folder, folder_font).ceil().min((end - x).max(0.0));
+                if w > t.s(12.0) {
+                    ui.label_with(Rect::new(x, pill.y, w + 1.0, pill.h), folder, folder_font, t.text3, Align::Left, Overflow::EllipsisMiddle);
+                }
+            }
+            let mut tip = match &tab.request.old_path {
+                Some(old) if *old != tab.request.path => format!("{old} → {}", tab.request.path),
+                _ => tab.request.path.clone(),
+            };
+            match &tab.request.source {
+                Source::Revision { hash } => {
+                    let short = &hash[..hash.len().min(7)];
+                    tip = format!("{tip}\n{}", lf!("As commit {short} has it · read-only", "提交 {short} 里的版本 · 只读"));
+                }
+                Source::Commit { hash, .. } => {
+                    let short = &hash[..hash.len().min(7)];
+                    tip = format!("{tip}\n{}", lf!("Its change in commit {short}", "提交 {short} 里的改动"));
+                }
+                _ => {}
+            }
+            if !tab.pinned {
+                tip = format!(
+                    "{tip}\n{}",
+                    l("Preview · the next file picked takes its place; double-click to keep it open", "预览 · 下一个选中的文件会替换它；双击即可固定")
+                );
+            }
+            // The time taken to load the file on screen, as the file name's tooltip has it with no tabs.
+            let ms = app.viewer.load_milliseconds;
+            if on && ms > 0.0 {
+                let ms = format!("{ms:.0}");
+                tip = format!("{tip}\n{}", lf!("Loaded in {ms} ms", "加载用时 {ms} ms"));
+            }
+            ui.tooltip(&hit, &tip);
+            if did.is_none() {
+                if hit.middle {
+                    did = Some(Did::Close(tab.id));
+                } else if hit.double_clicked {
+                    did = Some(Did::Keep(tab.id));
+                } else if hit.clicked {
+                    did = Some(Did::Show(tab.id));
+                } else if hit.secondary {
+                    did = Some(Did::Menu(i, ui.mouse()));
+                }
+            }
+        }
+    });
+
+    // Tabs cut off at an end fade out there, so the row reads as one that scrolls.
+    let fade = t.s(16.0);
+    for k in 0..6 {
+        let a = 1.0 - k as f32 / 6.0;
+        let w = fade / 6.0;
+        if offset > 0.5 {
+            ui.fill(Rect::new(area.x + k as f32 * w, area.y + 1.0, w.ceil(), area.h - 2.0), t.window.alpha(a));
+        }
+        if offset < most - 0.5 {
+            ui.fill(Rect::new(area.right() - (k + 1) as f32 * w, area.y + 1.0, w.ceil(), area.h - 2.0), t.window.alpha(a));
+        }
+    }
+
+    match did {
+        Some(Did::Show(tab)) => app.activate_viewer_tab(id, tab),
+        Some(Did::Keep(tab)) => {
+            app.activate_viewer_tab(id, tab);
+            app.pin_viewer_tab(id, tab);
+        }
+        Some(Did::Close(tab)) => app.close_viewer_tab(id, tab),
+        Some(Did::Menu(i, at)) => {
+            let items = tab_menu(app, id, &tabs, i);
+            app.open_menu(at, items);
+        }
+        None => {}
+    }
+}
+
+/// A tab's right-click.
+fn tab_menu(app: &App, id: ProjectId, tabs: &[crate::app::viewer_tabs::ViewerTab], index: usize) -> Vec<crate::app::MenuItem> {
+    use crate::app::MenuItem;
+    let tab = &tabs[index];
+    let key = tab.id;
+    let mut items = vec![
+        MenuItem::new(l("Close", "关闭"), move |app| app.close_viewer_tab(id, key)).shortcut(app.shortcut_label("view.closeFile")),
+        MenuItem::new(l("Close Others", "关闭其他标签页"), move |app| app.close_other_viewer_tabs(id, key)).disabled(tabs.len() < 2),
+        MenuItem::new(l("Close Tabs to the Right", "关闭右侧标签页"), move |app| app.close_viewer_tabs_to_the_right(id, key)).disabled(index + 1 == tabs.len()),
+        MenuItem::new(l("Close All", "关闭所有标签页"), move |app| app.close_all_viewer_tabs(id)),
+        MenuItem::separator(),
+    ];
+    if tab.pinned {
+        items.push(MenuItem::new(l("Make Preview", "取消固定"), move |app| app.unpin_viewer_tab(id, key)));
+    } else {
+        items.push(MenuItem::new(l("Keep Open", "固定"), move |app| app.pin_viewer_tab(id, key)));
+    }
+    items.push(MenuItem::separator());
+    let path = tab.request.path.clone();
+    items.push(MenuItem::new(l("Copy Path", "复制路径"), move |app| app.copy_text(path)));
+    let path = tab.request.path.clone();
+    items.push(MenuItem::new(l("Select in File Tree", "在文件树中定位"), move |app| app.reveal_viewer_tab_in_tree(id, &path)));
+    items
+}
+
+/// Under the tabs: where the file on screen is, and its counts, as the header's line shows them without tabs.
+fn tab_detail_line(app: &mut App, ui: &mut Ui, rect: Rect) {
+    let t = ui.theme;
+    let Some(request) = app.viewer.request.clone() else { return };
+    let cy = rect.center().y;
+    let mut x = rect.x + t.s(14.0);
+    let end = rect.right() - t.s(10.0);
+    let small = t.font(11.0);
+    // From the right: the counts and how far through the differences, then the read-only chip; the path takes the rest.
+    let mut right = end;
+    let difference = difference_text(app);
+    if let Some(d) = &difference {
+        let w = ui.text_width(d, small).ceil();
+        if right - w > x + t.s(80.0) {
+            ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), d, small, t.text3, Align::Left, Overflow::Clip);
+            right -= w + t.s(10.0);
+        }
+    }
+    let stats = app.viewer.document().filter(|d| matches!(d.content, Content::Text) && !d.is_plain_file).map(|d| (d.additions(), d.deletions()));
+    if let Some((added, deleted)) = stats {
+        let font = t.mono(11.0).weight(Weight::Medium);
+        let mut parts: Vec<(String, Color)> = Vec::new();
+        if deleted > 0 {
+            parts.push((format!("−{deleted}"), t.removed));
+        }
+        if added > 0 {
+            parts.push((format!("+{added}"), t.added));
+        }
+        for (text, color) in parts {
+            let w = ui.text_width(&text, font).ceil();
+            if right - w < x + t.s(80.0) {
+                break;
+            }
+            ui.label_with(Rect::new(right - w, rect.y, w + 1.0, rect.h), &text, font, color, Align::Left, Overflow::Clip);
+            right -= w + t.s(5.0);
+        }
+        right -= t.s(5.0);
+    }
+    if let Some(reason) = app.viewer.read_only_reason.clone() {
+        let font = t.font(10.5);
+        let w = ui.text_width(&reason, font).ceil().min(t.s(200.0));
+        let icon = t.s(10.0);
+        let chip_w = t.s(6.0) + icon + t.s(3.0) + w + t.s(6.0);
+        if right - chip_w > x + t.s(80.0) {
+            let chip = Rect::new(right - chip_w, cy - t.s(8.5), chip_w, t.s(17.0));
+            ui.round(chip, chip.h / 2.0, t.text3.alpha(0.12));
+            ui.icon(Icon::LockClosed, Rect::new(chip.x + t.s(6.0), cy - icon / 2.0, icon, icon), t.text3);
+            ui.label_with(Rect::new(chip.x + t.s(6.0) + icon + t.s(3.0), chip.y, w + 1.0, chip.h), &reason, font, t.text3, Align::Left, Overflow::Ellipsis);
+            right = chip.x - t.s(8.0);
+        }
+    }
+    let font = t.font(11.5);
+    if let Some(old) = request.old_path.as_ref().filter(|o| **o != request.path) {
+        let text = format!("← {}", crate::core::util::file_name(old));
+        let w = ui.text_width(&text, font).ceil().min((right - x).max(0.0) / 2.0);
+        if w > t.s(20.0) {
+            ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), &text, font, t.text3, Align::Left, Overflow::Ellipsis);
+            x += w + t.s(6.0);
+        }
+    }
+    let directory = request.path.rfind('/').map(|i| request.path[..i].to_string()).unwrap_or_else(|| request.path.clone());
+    let w = ui.text_width(&directory, font).ceil().min((right - x).max(0.0));
+    ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), &directory, font, t.text3, Align::Left, Overflow::EllipsisMiddle);
+    let hover = ui.interact(Id::new("viewer-tab-path"), Rect::new(x, rect.y, w, rect.h));
+    let tip = match &request.old_path {
+        Some(old) if *old != request.path => format!("{old} → {}", request.path),
+        _ => request.path.clone(),
+    };
+    ui.tooltip(&hover, &tip);
+}
+
+/// How far through the differences the diff is: "第 1 / 6 处差异".
+fn difference_text(app: &App) -> Option<String> {
+    let is_diff = app.viewer.document().is_some_and(|d| matches!(d.content, Content::Text) && !d.is_plain_file);
+    let total = app.viewer.hunk_count();
+    if total == 0 || !is_diff {
+        return None;
+    }
+    Some(match app.viewer.focused_hunk() {
+        Some(f) => {
+            let n = f + 1;
+            lf!("{n} of {total} differences", "第 {n} / {total} 处差异")
+        }
+        None if total == 1 => l("1 difference", "1 处差异"),
+        None => lf!("{total} differences", "{total} 处差异"),
+    })
 }
 
 // MARK: - Bars

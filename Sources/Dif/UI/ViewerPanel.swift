@@ -172,31 +172,53 @@ private struct ViewerHeader: View {
         static func < (a: Shed, b: Shed) -> Bool { a.rawValue < b.rawValue }
     }
 
-    var body: some View {
-        // Rather than run past the column's edge, which pushed the terminals sideways with it.
-        ViewThatFits(in: .horizontal) {
-            row(shedding: .nothing)
-            row(shedding: .counts)
-            row(shedding: .toggles)
-            row(shedding: .buttons)
-            if store.hostsSwitches(.viewer) {
-                // The last resort: whatever does not fit is cut off at the left, so the layout button stays.
-                row(shedding: .name)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
-                    .clipped()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, leadingInset)
-        .padding(.trailing, 10)
-        .frame(height: store.titlebarHeight)
-        .background { if store.isAtTop(.viewer) { WindowDragArea() } }
+    /// Two or more files open (#120): the header's line is their tabs, and the one on screen's path and counts go on a
+    /// line under it. With one on screen, the header is as it always was; one kept open but not on screen (the lists
+    /// picked nothing) shows as a tab, to come back to.
+    private var tabbed: Project? {
+        guard let project, !store.viewer.isStandalone else { return nil }
+        let tabs = project.viewerTabs
+        guard tabs.count > 1 || (tabs.count == 1 && project.activeTabID == nil) else { return nil }
+        return project
     }
 
-    private func row(shedding shed: Shed) -> some View {
+    var body: some View {
+        let tabbed = self.tabbed
+        VStack(spacing: 0) {
+            // Rather than run past the column's edge, which pushed the terminals sideways with it.
+            ViewThatFits(in: .horizontal) {
+                row(shedding: .nothing, tabs: tabbed)
+                row(shedding: .counts, tabs: tabbed)
+                row(shedding: .toggles, tabs: tabbed)
+                row(shedding: .buttons, tabs: tabbed)
+                if store.hostsSwitches(.viewer) {
+                    // The last resort: whatever does not fit is cut off at the left, so the layout button stays.
+                    row(shedding: .name, tabs: tabbed)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                        .clipped()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, leadingInset)
+            .padding(.trailing, 10)
+            .frame(height: store.titlebarHeight)
+            .background { if store.isAtTop(.viewer) { WindowDragArea() } }
+            if tabbed != nil, store.viewer.request != nil {
+                TabDetailLine()
+                    .padding(.horizontal, 14)
+                    .frame(height: UI.s(24))
+            }
+        }
+    }
+
+    private func row(shedding shed: Shed, tabs: Project?) -> some View {
         let viewer = store.viewer
         return HStack(spacing: 8) {
-            if let request = viewer.request {
+            if let tabs {
+                ViewerTabStrip(project: tabs)
+                    // Asks for little: the buttons are what the header sheds by, and the tabs scroll in what is left.
+                    .frame(minWidth: UI.s(90), idealWidth: UI.s(90), maxWidth: .infinity, alignment: .leading)
+            } else if let request = viewer.request {
                 FileIcon(path: request.path, size: 13)
                 if shed != .name {
                     PathLabel(request: request, milliseconds: viewer.loadMilliseconds, standalone: viewer.isStandalone)
@@ -235,11 +257,13 @@ private struct ViewerHeader: View {
             } else if let project {
                 Text(project.name).font(.ui(size: 13, weight: .medium)).foregroundStyle(Color.difText2)
             }
-            Spacer(minLength: 8)
+            if tabs == nil { Spacer(minLength: 8) }
             if viewer.request != nil {
-                // Closes the file on screen (#87), as the terminal's × closes its tab.
-                IconButton(symbol: "xmark", help: store.tip(L("Close File", "关闭文件"), "view.closeFile"), size: 11) {
-                    store.closeViewerFile()
+                // Closes the file on screen (#87), as the terminal's × closes its tab; with tabs, their own × do.
+                if tabs == nil {
+                    IconButton(symbol: "xmark", help: store.tip(L("Close File", "关闭文件"), "view.closeFile"), size: 11) {
+                        store.closeViewerFile()
+                    }
                 }
                 if let mode = viewer.markdownMode, shed < .buttons {
                     // How a Markdown file shows (#42): its text, both, or as it reads.
@@ -384,6 +408,264 @@ private struct PathLabel: View {
         guard milliseconds > 0 else { return path }
         let ms = String(format: "%.0f", milliseconds)
         return path + "\n" + L("Loaded in \(ms) ms", "加载用时 \(ms) ms")
+    }
+}
+
+/// Under the tabs (#120): where the file on screen is, and its counts, as the header's line shows them without tabs.
+private struct TabDetailLine: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let viewer = store.viewer
+        HStack(spacing: 8) {
+            if let request = viewer.request {
+                let directory = (request.path as NSString).deletingLastPathComponent
+                if let old = request.oldPath, old != request.path {
+                    Text("← " + (old as NSString).lastPathComponent)
+                        .font(.ui(size: 11.5))
+                        .foregroundStyle(Color.difText3)
+                        .lineLimit(1)
+                        .frame(minWidth: 0, idealWidth: 0, alignment: .leading)
+                }
+                Text(directory.isEmpty ? request.path : directory)
+                    .font(.ui(size: 11.5))
+                    .foregroundStyle(Color.difText3)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(minWidth: 0, alignment: .leading)
+                    .help(request.oldPath.map { "\($0) → \(request.path)" } ?? request.path)
+                if let reason = viewer.readOnlyReason {
+                    HStack(spacing: 3) {
+                        Image(systemName: "lock.fill").font(.ui(size: 9))
+                        Text(reason).font(.ui(size: 10.5))
+                    }
+                    .foregroundStyle(Color.difText3)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.difText3.opacity(0.12)))
+                    .lineLimit(1)
+                    .fixedSize()
+                }
+                if let doc = viewer.document, case .text = doc.content, !doc.isPlainFile {
+                    let _ = viewer.diffRevision
+                    StatBadge(additions: doc.additions, deletions: doc.deletions)
+                    if viewer.hunkCount > 0 {
+                        Text(differenceLabel(viewer))
+                            .font(.ui(size: 11))
+                            .foregroundStyle(Color.difText3)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// How far through the differences the diff is: "第 1 / 6 处差异".
+@MainActor private func differenceLabel(_ viewer: ViewerModel) -> String {
+    let total = viewer.hunkCount
+    if let focused = viewer.focusedHunk {
+        return L("\(focused + 1) of \(total) differences", "第 \(focused + 1) / \(total) 处差异")
+    }
+    return total == 1 ? L("1 difference", "1 处差异") : L("\(total) differences", "\(total) 处差异")
+}
+
+/// The files open above the viewer (#120), in a row that scrolls sideways when they do not fit; the one on screen is
+/// kept in view.
+private struct ViewerTabStrip: View {
+    let project: Project
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let tabs = project.viewerTabs
+        let names = ViewerTab.names(tabs)
+        let active = project.activeTabID
+        ScrollViewReader { proxy in
+            // When they fit, a row of their own; else they scroll sideways, and one cut off at the end fades out there.
+            ViewThatFits(in: .horizontal) {
+                row(tabs, names, active).fixedSize()
+                ScrollView(.horizontal, showsIndicators: false) { row(tabs, names, active) }
+                    .mask(HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: UI.s(16))
+                    })
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { if let active { proxy.scrollTo(active) } }
+            .onChange(of: active) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private func row(_ tabs: [ViewerTab], _ names: [UUID: (name: String, folder: String?)], _ active: UUID?) -> some View {
+        HStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                ViewerTabItem(project: project, tab: tab, name: names[tab.id] ?? ((tab.request.path as NSString).lastPathComponent, nil),
+                              isActive: tab.id == active)
+                    .id(tab.id)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ViewerTabItem: View {
+    let project: Project
+    let tab: ViewerTab
+    let name: (name: String, folder: String?)
+    let isActive: Bool
+    @Environment(AppStore.self) private var store
+    @State private var hovering = false
+    @State private var closeHovering = false
+
+    var body: some View {
+        let dirty = isActive && store.viewer.isDirty
+        Button { store.activateTab(tab.id, in: project) } label: {
+            HStack(spacing: 5) {
+                FileIcon(path: tab.request.path, size: 12)
+                Text(name.name)
+                    .font(.ui(size: 12, weight: isActive ? .semibold : .medium))
+                    // The preview tab, which the next file picked replaces, as an editor writes it.
+                    .italic(!tab.pinned)
+                    .foregroundStyle(Color.status(tab.request.kind))
+                    .lineLimit(1)
+                if let hash = tab.commit {
+                    Text("@ " + String(hash.prefix(7)))
+                        .font(.ui(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.difText2)
+                        .lineLimit(1)
+                }
+                if let folder = name.folder {
+                    Text(folder)
+                        .font(.ui(size: 11))
+                        .foregroundStyle(Color.difText3)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                // The ×'s room; the button lies over it.
+                Color.clear.frame(width: UI.s(16), height: UI.s(16))
+            }
+            .fixedSize()
+            .padding(.leading, 9)
+            .padding(.trailing, 4)
+            .frame(height: UI.s(26))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.difSelection : (hovering ? Color.difHover : Color.clear)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .trailing) { closeButton(dirty: dirty).padding(.trailing, 4) }
+        // A double-click keeps the preview tab open; the middle button closes a tab.
+        .overlay { TabClickCatcher(onDouble: { store.pinTab(tab.id, in: project) }, onMiddle: { store.closeTab(tab.id, in: project) }) }
+        .onHover { hovering = $0 }
+        .help(tooltip)
+        .contextMenu { menu }
+    }
+
+    @ViewBuilder private func closeButton(dirty: Bool) -> some View {
+        let shows = isActive || hovering
+        Button { store.closeTab(tab.id, in: project) } label: {
+            Group {
+                if dirty && !closeHovering {
+                    // Typed and not yet written: the dot takes the ×'s place, as an editor shows it.
+                    Circle().fill(Color.difText2).frame(width: UI.s(7), height: UI.s(7))
+                } else {
+                    Image(systemName: "xmark")
+                        .font(.ui(size: 8.5, weight: .bold))
+                        .foregroundStyle(closeHovering ? Color.difText : Color.difText2)
+                }
+            }
+            .frame(width: UI.s(16), height: UI.s(16))
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(closeHovering ? Color.difText.opacity(0.1) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { closeHovering = $0 }
+        .opacity(shows || dirty ? 1 : 0)
+        .allowsHitTesting(shows || dirty)
+        .help(dirty ? L("Not saved yet · saved when you pause, or with ⌘S", "尚未写入 · 停止输入片刻后自动保存，或按 ⌘S")
+                    : store.tip(L("Close", "关闭"), "view.closeFile"))
+    }
+
+    private var tooltip: String {
+        var lines = [tab.request.oldPath.map { "\($0) → \(tab.request.path)" } ?? tab.request.path]
+        if case .revision(let hash) = tab.request.source {
+            lines.append(L("As commit \(hash.prefix(7)) has it · read-only", "提交 \(hash.prefix(7)) 里的版本 · 只读"))
+        } else if case .commit(let hash, _) = tab.request.source {
+            lines.append(L("Its change in commit \(hash.prefix(7))", "提交 \(hash.prefix(7)) 里的改动"))
+        }
+        if !tab.pinned {
+            lines.append(L("Preview · the next file picked takes its place; double-click to keep it open",
+                           "预览 · 下一个选中的文件会替换它；双击即可固定"))
+        }
+        // The time taken to load the file on screen, as the file name's tooltip has it with no tabs.
+        if isActive, store.viewer.loadMilliseconds > 0 {
+            let ms = String(format: "%.0f", store.viewer.loadMilliseconds)
+            lines.append(L("Loaded in \(ms) ms", "加载用时 \(ms) ms"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button(L("Close", "关闭")) { store.closeTab(tab.id, in: project) }
+        Button(L("Close Others", "关闭其他标签页")) { store.closeOtherTabs(tab.id, in: project) }
+            .disabled(project.viewerTabs.count < 2)
+        Button(L("Close Tabs to the Right", "关闭右侧标签页")) { store.closeTabsToTheRight(tab.id, in: project) }
+            .disabled(project.viewerTabs.last?.id == tab.id)
+        Button(L("Close All", "关闭所有标签页")) { store.closeAllTabs(in: project) }
+        Divider()
+        if tab.pinned {
+            Button(L("Make Preview", "取消固定")) { store.unpinTab(tab.id, in: project) }
+        } else {
+            Button(L("Keep Open", "固定")) { store.pinTab(tab.id, in: project) }
+        }
+        Divider()
+        Button(L("Copy Path", "复制路径")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(tab.request.path, forType: .string)
+        }
+        Button(L("Select in File Tree", "在文件树中定位")) { store.revealTabInTree(tab, in: project) }
+    }
+}
+
+/// Over a tab: takes a double-click and the middle button, and lets every other click through to the tab.
+private struct TabClickCatcher: NSViewRepresentable {
+    var onDouble: () -> Void
+    var onMiddle: () -> Void
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.onDouble = onDouble
+        view.onMiddle = onMiddle
+    }
+
+    final class Catcher: NSView {
+        var onDouble: (() -> Void)?
+        var onMiddle: (() -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard frame.contains(point), let event = NSApp.currentEvent else { return nil }
+            switch event.type {
+            case .otherMouseDown, .otherMouseUp: return self
+            case .leftMouseDown where event.clickCount == 2: return self
+            default: return nil
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { onDouble?() }
+        }
+
+        override func otherMouseDown(with event: NSEvent) {}
+
+        override func otherMouseUp(with event: NSEvent) {
+            if event.buttonNumber == 2 { onMiddle?() }
+        }
     }
 }
 

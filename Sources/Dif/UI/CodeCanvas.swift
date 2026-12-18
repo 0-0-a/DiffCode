@@ -3972,6 +3972,14 @@ final class CodeScrollContainer: NSView {
         updateDocumentSize()
     }
 
+    /// Where the viewport is: kept by a tab when it is left, and put back when it comes back (#120).
+    var scrollOrigin: CGPoint { scrollView.contentView.bounds.origin }
+
+    func restore(origin: CGPoint) {
+        animationTimer?.invalidate()
+        setOrigin(CGPoint(x: min(max(0, origin.x), maxScrollX), y: min(max(0, origin.y), maxScrollY)))
+    }
+
     /// Scrolls sideways to `x`, keeping the lines shown.
     func scroll(toX x: CGFloat) {
         animationTimer?.invalidate()

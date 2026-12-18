@@ -38,6 +38,7 @@ impl App {
             p.tab = ProjectTab::Changes;
             p.browsed_path = None;
             p.revision_view = None;
+            p.follows_list = true;
             self.sync_viewer();
         }
         let p = self.project(id).expect("project");

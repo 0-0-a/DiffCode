@@ -38,6 +38,8 @@ final class AppStore {
     let shortcutRecorder = ShortcutRecorder()
     /// Where each project's branch sits in the sidebar, in window coordinates: ⌥⌘B opens the graph under it.
     @ObservationIgnored var branchLabelFrames: [UUID: CGRect] = [:]
+    /// Opens a file in the app chosen for the file tree's double-clicks (#104) instead of the system; for tests.
+    @ObservationIgnored var treeAppOpener: ((_ file: URL, _ app: URL) -> Void)?
     /// With the projects as tabs (#64): what each tab goes back to when clicked, by its key.
     @ObservationIgnored var tabPicks: [String: TopTab.Pick] = [:]
 
@@ -155,6 +157,9 @@ final class AppStore {
         }
         viewer.onShowOutline = { [weak self] in self?.present(.outline) }
         viewer.onExportMarkdown = { [weak self] format in self?.presentMarkdownExport(format) }
+        // Typing in the preview tab keeps it open (#120); each tab comes back scrolled where it was left.
+        viewer.onEdit = { [weak self] in self?.pinPreview() }
+        viewer.onLeave = { [weak self] request, origin in self?.noteTabOrigin(request, origin) }
         quickOpen.store = self
         finder.store = self
         terminals.store = self
@@ -961,9 +966,16 @@ final class AppStore {
             viewer.clear()
             return
         }
+        // A tab chosen on its own (#120): a file kept open, or the preview tab clicked. The lists' picks wait.
+        if !project.followsList {
+            showActiveTab(project)
+            return
+        }
         // A file as a commit had it, from the Annotate column (#119): it stays until something else is picked.
         if let request = project.revisionView {
+            if keptTabTakes(request, in: project) { return }
             if request != viewer.request { viewer.open(request) }
+            notePreview(in: project)
             return
         }
         viewer.setBaseStamp(project.status.headOID)
@@ -976,12 +988,14 @@ final class AppStore {
             } else {
                 // The same file, as a diff while it has local changes (an agent or an editor touched it)
                 // and as a plain file once it has none.
+                if keptTabTakes(request, in: project) { return }
                 markInChanges(path, in: project)
                 if request == viewer.request {
                     viewer.reloadIfStale(base: project.status.headOID)
                 } else {
                     viewer.open(request, preserveScroll: viewer.request?.path == path && viewer.request?.root == project.url)
                 }
+                notePreview(in: project)
                 return
             }
         }
@@ -1019,7 +1033,7 @@ final class AppStore {
                 show(first, in: project)
             } else {
                 project.selectedChangeID = nil
-                if project.hasLoaded || viewer.request?.root != project.url { viewer.clear() }
+                if project.hasLoaded || viewer.request?.root != project.url { clearFollowed(project) }
             }
         case .log:
             if project.commits.isEmpty, !project.isLoadingLog { project.loadLog(reset: true) }
@@ -1028,15 +1042,20 @@ final class AppStore {
                 // Keep showing the previous commit's diff while the next one loads.
                 var showingCommit = false
                 if let current = viewer.request, current.root == project.url, case .commit = current.source { showingCommit = true }
-                if !showingCommit || project.selectedCommit == nil { viewer.clear() }
+                if !showingCommit || project.selectedCommit == nil { clearFollowed(project) }
                 return
             }
-            viewer.open(project.request(for: change, in: commit, ignoreWhitespace: settings.ignoreWhitespace))
+            let request = project.request(for: change, in: commit, ignoreWhitespace: settings.ignoreWhitespace)
+            if keptTabTakes(request, in: project) { return }
+            viewer.open(request)
+            notePreview(in: project)
         }
     }
 
     private func show(_ change: FileChange, in project: Project) {
         let request = project.request(for: change, ignoreWhitespace: settings.ignoreWhitespace)
+        if keptTabTakes(request, in: project) { return }
+        defer { notePreview(in: project) }
         if request == viewer.request {
             viewer.reloadIfStale(base: project.status.headOID)
         } else {
@@ -1047,7 +1066,7 @@ final class AppStore {
     }
 
     func changeSelectionChanged(_ project: Project) {
-        guard project.id == selectedProjectID, project.tab == .changes,
+        guard project.id == selectedProjectID, project.tab == .changes, project.followsList,
               let id = project.selectedChangeID,
               let change = project.changes.first(where: { ChangeRow.fileID($0) == id }) else { return }
         // Picking another change ends browsing; the highlight following the browsed file does not.
@@ -1065,15 +1084,15 @@ final class AppStore {
     }
 
     func commitFileSelectionChanged(_ project: Project) {
-        guard project.id == selectedProjectID, project.tab == .log else { return }
+        guard project.id == selectedProjectID, project.tab == .log, project.followsList else { return }
         syncViewer()
         if project.browsedPath == nil, let path = viewer.request?.path { follow(path, in: project) }
     }
 
     /// The user picked a commit or one of its files: the viewer goes back to following the Log.
     func pickedInLog(_ project: Project, commitChanged: Bool) {
-        guard project.browsedPath != nil || project.revisionView != nil else { return }
-        // (Ends a file at a commit opened from the Annotate column too.)
+        // (Ends a file at a commit opened from the Annotate column too, and a tab chosen on its own, #120.)
+        guard project.browsedPath != nil || project.revisionView != nil || !project.followsList else { return }
         project.browsedPath = nil
         // A click on the row that is already selected changes nothing, so nothing else would bring its diff back.
         if commitChanged { commitSelectionChanged(project) } else { commitFileSelectionChanged(project) }
@@ -1082,13 +1101,17 @@ final class AppStore {
     /// A row of the Changes list was picked, the one already selected too: a file at a commit opened from the Annotate
     /// column (#119) makes way for what the list has picked.
     func pickedInChanges(_ project: Project) {
-        guard project.revisionView != nil else { return }
+        guard project.revisionView != nil || !project.followsList else { return }
         project.revisionView = nil
+        // A tab chosen on its own makes way for the pick (#120), even the row already highlighted for it.
+        let id = project.comparison != nil ? project.compareSelectedID : project.selectedChangeID
+        if let id, id.hasPrefix("f:"), project.browsedPath != ChangeRow.path(ofFileID: id) { project.browsedPath = nil }
+        project.followsList = true
         syncViewer()
     }
 
     /// Keeps the Changes list's highlight on the file the viewer shows, or on nothing when that file has no changes.
-    private func markInChanges(_ path: String, in project: Project) {
+    func markInChanges(_ path: String, in project: Project) {
         guard project.tab == .changes else { return }
         if project.comparison != nil {
             if project.compareChanges.contains(where: { $0.path == path }) {
@@ -1113,7 +1136,7 @@ final class AppStore {
     }
 
     /// "Always Select Opened File": the tree follows whatever the viewer shows.
-    private func follow(_ path: String, in project: Project) {
+    func follow(_ path: String, in project: Project) {
         guard settings.followFile, sidebarVisible, project.treeSelectedID != TreeRow.fileID(path) else { return }
         project.revealInTree(path, flash: false)
     }
@@ -1122,7 +1145,7 @@ final class AppStore {
 
     /// How `path` is shown from the working tree: a diff while it has local changes, otherwise the file itself.
     /// While the Changes tab compares with another commit, the diff is against that commit.
-    private func worktreeRequest(for path: String, in project: Project) -> DiffRequest {
+    func worktreeRequest(for path: String, in project: Project) -> DiffRequest {
         if project.tab == .changes, let comparison = project.comparison {
             if let change = project.comparedChange(path) {
                 return project.request(compared: change, with: comparison, ignoreWhitespace: settings.ignoreWhitespace)
@@ -1250,6 +1273,7 @@ final class AppStore {
     @discardableResult
     func stepFile(_ delta: Int) -> Bool {
         guard let project = currentProject, let target = fileStepTarget(delta) else { return false }
+        project.followsList = true
         switch target {
         case .group(let owner, let change):
             showInGroup(change, of: owner)
@@ -1297,9 +1321,12 @@ final class AppStore {
         noteRecent(project, path)
         project.browsedPath = path
         viewer.setBaseStamp(project.status.headOID)
+        let request = worktreeRequest(for: path, in: project)
+        if keptTabTakes(request, in: project, line: line) { return }
         markInChanges(path, in: project)
         let sameFile = viewer.request?.path == path && viewer.request?.root == project.url
-        viewer.open(worktreeRequest(for: path, in: project), line: line, preserveScroll: sameFile && line == nil)
+        viewer.open(request, line: line, preserveScroll: sameFile && line == nil)
+        notePreview(in: project)
     }
 
     /// The × in the viewer's header (#87): closes the file on screen, whether it was opened from the tree, a search or a
@@ -1313,12 +1340,17 @@ final class AppStore {
             return
         }
         guard let project = currentProject, viewer.request != nil, viewer.saveEdits() else { return }
+        // Its tab (#120): with others open, the one next to it shows.
+        if let id = project.activeTabID {
+            closeTab(id, in: project)
+            return
+        }
         viewerClosed(project)
         viewer.clear()
     }
 
     /// What closing the viewer lets go of: what had the file on screen picked, so that picking it again opens it.
-    private func viewerClosed(_ project: Project) {
+    func viewerClosed(_ project: Project) {
         if let path = project.browsedPath, project.treeSelectedID == TreeRow.fileID(path) { project.treeSelectedID = nil }
         project.browsedPath = nil
         switch project.tab {

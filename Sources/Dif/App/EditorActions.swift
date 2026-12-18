@@ -265,6 +265,10 @@ extension AppStore {
             showToast(L("\(name) is not there any more: choose another app in Settings", "找不到 \(name)，请在设置里重新选择应用"))
             return false
         }
+        if let opener = treeAppOpener {
+            opener(file, URL(fileURLWithPath: path))
+            return true
+        }
         NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
             Task { @MainActor [weak self] in
@@ -272,5 +276,16 @@ extension AppStore {
             }
         }
         return true
+    }
+
+    /// A file of the tree opened (Return, a double-click, the menu's Open): on screen, with the keyboard, or in the
+    /// app chosen for it in Settings (#104). `keep`: a double-click, which keeps its tab open (#120), unless that app
+    /// took the file.
+    func openFromTree(_ path: String, in project: Project, keep: Bool) {
+        project.treeSelectedID = TreeRow.fileID(path)
+        treeSelectionChanged(project)
+        if !project.isRemote, openInTreeApp(project.url.appendingPathComponent(path)) { return }
+        if keep { pinPreview() }
+        focusViewer()
     }
 }

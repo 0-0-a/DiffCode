@@ -203,6 +203,7 @@ extension AppStore {
             AppCommand(id: "view.maximize", title: L("Diff Only", "只看 diff"), symbol: "arrow.up.left.and.arrow.down.right",
                        group: .view, key: KeyLabel.function(12), modifiers: [.command, .shift]) { [weak self] in self?.toggleMaximizeViewer() },
             // No key of its own: ⌘W closes the window or the terminal's tab. One can be given in Settings (#74).
+            // With files open in tabs (#120), the tab on screen.
             AppCommand(id: "view.closeFile", title: L("Close File", "关闭文件"), symbol: "xmark", group: .view,
                        isEnabled: { viewer.request != nil }) { [weak self] in self?.closeViewerFile() },
         ] + WindowLayout.Preset.allCases.map { preset in
@@ -287,6 +288,20 @@ extension AppStore {
                        key: "[", modifiers: [.command, .shift]) { [weak self] in
                 guard let self, !self.terminals.cycle(-1) else { return }
                 self.stepFile(-1)
+            },
+            // The files open above the viewer (#120), as an editor steps its tabs; with a terminal focused, the
+            // terminal's own tabs, as these keys always did there.
+            AppCommand(id: "nav.nextFileTab", title: L("Next File Tab", "下一个文件标签"), symbol: "chevron.right.2", group: .navigate,
+                       key: "\t", modifiers: .control,
+                       isEnabled: { [weak self] in self?.canStepTabs == true }) { [weak self] in
+                guard let self, !self.terminals.cycle(1) else { return }
+                self.stepTab(1)
+            },
+            AppCommand(id: "nav.prevFileTab", title: L("Previous File Tab", "上一个文件标签"), symbol: "chevron.left.2", group: .navigate,
+                       key: "\t", modifiers: [.control, .shift],
+                       isEnabled: { [weak self] in self?.canStepTabs == true }) { [weak self] in
+                guard let self, !self.terminals.cycle(-1) else { return }
+                self.stepTab(-1)
             },
             AppCommand(id: "nav.locate", title: L("Select Opened File in Tree", "在文件树中定位当前文件"), symbol: "scope", group: .navigate,
                        key: KeyLabel.function(1), modifiers: .option) { [weak self] in self?.locateInTree() },

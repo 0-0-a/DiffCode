@@ -233,6 +233,14 @@ pub struct Project {
     /// The file on screen was closed with the × in the viewer's header (#87), on this tab: the viewer shows nothing,
     /// rather than the list's first file, until a file is picked again (see `viewer_stays_closed`).
     pub viewer_closed: Option<ProjectTab>,
+    /// The files kept open above the viewer (#120), in their order: those kept open, and at most one preview tab (not
+    /// `pinned`) that each file picked in a list replaces. This project's own; not kept across launches.
+    pub viewer_tabs: Vec<super::viewer_tabs::ViewerTab>,
+    /// The tab on screen; None when there is none, or the one the lists pick has nothing to show.
+    pub active_tab: Option<u64>,
+    /// The viewer shows what the lists pick, in the preview tab, as it always did. Off while a tab chosen by itself is
+    /// on screen: a file kept open, or the preview tab clicked; picking anything in a list puts it back on.
+    pub follows_list: bool,
 
     // Files.
     pub tree_selected_id: Option<String>,
@@ -378,6 +386,9 @@ impl Project {
             browsed_path: None,
             revision_view: None,
             viewer_closed: None,
+            viewer_tabs: Vec::new(),
+            active_tab: None,
+            follows_list: true,
             tree_selected_id: None,
             tree_expanded: HashSet::new(),
             tree_filter: Default::default(),

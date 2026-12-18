@@ -74,7 +74,7 @@ struct FileTreePanel: View {
                              rowHeight: Self.rowHeight,
                              onKey: { event, row in handleKey(event, row, rows) },
                              onClick: { row in if row.isDirectory { toggle(row) } },
-                             onDoubleClick: { row in if !row.isDirectory { open(row) } },
+                             onDoubleClick: { row in if !row.isDirectory { open(row, keep: true) } },
                              revealToken: project.treeRevealToken,
                              onScroll: { offset in
                                  let index = max(0, Int((offset - 4) / UI.s(Self.rowHeight)))
@@ -124,13 +124,10 @@ struct FileTreePanel: View {
         return (row.depth - 1, row.parentPath + "/")
     }
 
-    /// Shows a file and hands it the keyboard. A row that a filter selected has not been opened yet.
-    private func open(_ row: TreeRow) {
-        project.treeSelectedID = row.id
-        store.treeSelectionChanged(project)
-        // In the app chosen for it in Settings, when there is one (#104).
-        if !project.isRemote, store.openInTreeApp(project.url.appendingPathComponent(row.path)) { return }
-        store.focusViewer()
+    /// Shows a file and hands it the keyboard. A row that a filter selected has not been opened yet. `keep`: a
+    /// double-click, which keeps its tab open (#120), unless the app chosen for double-clicks in Settings takes the file.
+    private func open(_ row: TreeRow, keep: Bool = false) {
+        store.openFromTree(row.path, in: project, keep: keep)
     }
 
     private func toggle(_ row: TreeRow) {

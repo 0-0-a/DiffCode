@@ -34,6 +34,7 @@ impl App {
         p.log_query.set_text("");
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = hash.clone();
@@ -323,6 +324,7 @@ impl App {
         p.compare_error = None;
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         p.tab = ProjectTab::Changes;
         self.list_visible = true;
         self.project_mut(id).expect("project").load_comparison();
@@ -392,6 +394,7 @@ impl App {
         p.log_query.set_text("");
         p.browsed_path = None;
         p.revision_view = None;
+        p.follows_list = true;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = None;
@@ -440,7 +443,10 @@ impl App {
         let Some(sel) = p.compare_selected_id.clone() else { return };
         let Some(change) = p.compare_changes.iter().find(|c| ChangeRow::change_id(c) == sel).cloned() else { return };
         self.leave_loose_file();
-        self.project_mut(id).expect("project").revision_view = None;
+        let p = self.project_mut(id).expect("project");
+        p.revision_view = None;
+        // A pick: the viewer follows the list again, in the preview tab (#120).
+        p.follows_list = true;
         let p = self.project(id).expect("project");
         if p.browsed_path.as_deref() != Some(change.path.as_str()) {
             self.project_mut(id).expect("project").browsed_path = None;
@@ -453,12 +459,16 @@ impl App {
     fn show_compared(&mut self, change: &FileChange, comparison: &Comparison, id: ProjectId) {
         let Some(p) = self.project(id) else { return };
         let request = p.request_compared(change, comparison, self.settings.ignore_whitespace);
+        if self.kept_tab_takes(&request, id, None) {
+            return;
+        }
         if Some(&request) == self.viewer.request.as_ref() {
             self.viewer.reload_if_stale(Some(comparison.base.clone()));
         } else {
             let same = self.viewer.request.as_ref().is_some_and(|r| r.path == request.path && r.root == request.root);
             self.viewer.open(request, None, same);
         }
+        self.note_preview(id);
     }
 
     /// The comparison list's part of `sync_viewer`.
@@ -484,7 +494,7 @@ impl App {
             self.show_compared(&first, &comparison, id);
         } else if !p.is_loading_compare {
             self.project_mut(id).expect("project").compare_selected_id = None;
-            self.viewer.clear();
+            self.clear_followed(id);
         }
     }
 

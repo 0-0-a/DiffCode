@@ -229,9 +229,35 @@ impl App {
             self.show_toast(lf!("{name} is not there any more: choose another program in Settings", "找不到 {name}，请在设置里重新选择程序"));
             return false;
         }
-        if let Err(message) = external_editor::open_with(&program, &join_repo_path(&root, path)) {
+        let file = join_repo_path(&root, path);
+        if cfg!(test) {
+            // A test run starts no program: what it would have opened is noted.
+            OPENED_IN_TESTS.with(|opened| opened.borrow_mut().push(file));
+        } else if let Err(message) = external_editor::open_with(&program, &file) {
             self.show_toast(message);
         }
         true
     }
+
+    /// A file of the tree opened (Enter, a double-click, the menu's Open): on screen, with the keyboard, or in the
+    /// program chosen for it in Settings (#104). `keep`: a double-click, which keeps its tab open (#120), unless that
+    /// program took the file.
+    pub fn open_from_tree(&mut self, id: ProjectId, path: &str, keep: bool) {
+        if let Some(p) = self.project_mut(id) {
+            p.tree_selected_id = Some(super::file_tree::TreeRow::file_id(path));
+        }
+        self.tree_selection_changed(id);
+        if self.open_in_tree_app(id, path) {
+            return;
+        }
+        if keep {
+            self.pin_preview();
+        }
+        self.focus_viewer();
+    }
+}
+
+thread_local! {
+    /// What the tree's program would have opened in a test run, which starts none.
+    pub static OPENED_IN_TESTS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }

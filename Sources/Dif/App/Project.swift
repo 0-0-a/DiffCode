@@ -217,8 +217,18 @@ final class Project: Identifiable {
         didSet {
             if browsedPath != nil { viewerClosed = false }
             revisionView = nil
+            // Opened, or let go of to show the lists' pick again: the preview tab shows what the lists pick (#120).
+            followsList = true
         }
     }
+    /// The files kept open above the viewer (#120), in their order: those kept open, and at most one preview tab (not
+    /// `pinned`) that each file picked in a list replaces. This project's own; not kept across launches.
+    var viewerTabs: [ViewerTab] = []
+    /// The tab on screen; nil when there is none, or the one the lists pick has nothing to show.
+    var activeTabID: UUID?
+    /// The viewer shows what the lists pick, in the preview tab, as it always did. Off while a tab chosen by itself is
+    /// on screen: a file kept open, or the preview tab clicked; picking anything in a list puts it back on.
+    var followsList = true
     /// A file as a commit had it, opened from the Annotate column's menu (#119). It stays on screen until something
     /// else is picked: a row of a list, a file, a tab. Picking any of them lets go of it.
     var revisionView: DiffRequest? {
