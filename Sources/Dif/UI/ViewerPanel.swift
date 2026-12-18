@@ -341,6 +341,15 @@ private struct PathLabel: View {
                 .foregroundStyle(Color.status(request.kind))
                 .lineLimit(1)
                 .layoutPriority(2)
+            if let hash = revision {
+                // The file as a commit has it (#119): "Cart.kt @ c90b9f8".
+                Text("@ " + String(hash.prefix(7)))
+                    .font(.ui(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color.difText2)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(2)
+            }
             // These two give way: asking for no width of their own, a long path never makes the header shed buttons.
             if let old = request.oldPath, old != request.path {
                 Text("← " + (old as NSString).lastPathComponent)
@@ -361,9 +370,17 @@ private struct PathLabel: View {
         .help(tooltip)
     }
 
+    private var revision: String? {
+        if case .revision(let hash) = request.source { return hash }
+        return nil
+    }
+
     private var tooltip: String {
-        let path = standalone ? request.root.appendingPathComponent(request.path).path
+        var path = standalone ? request.root.appendingPathComponent(request.path).path
                               : request.oldPath.map { "\($0) → \(request.path)" } ?? request.path
+        if let hash = revision {
+            path += "\n" + L("As commit \(hash.prefix(7)) has it · read-only", "提交 \(hash.prefix(7)) 里的版本 · 只读")
+        }
         guard milliseconds > 0 else { return path }
         let ms = String(format: "%.0f", milliseconds)
         return path + "\n" + L("Loaded in \(ms) ms", "加载用时 \(ms) ms")

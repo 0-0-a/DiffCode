@@ -33,6 +33,7 @@ impl App {
         p.log_range = None;
         p.log_query.set_text("");
         p.browsed_path = None;
+        p.revision_view = None;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = hash.clone();
@@ -242,6 +243,14 @@ impl App {
                 }
                 Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone() })
             }
+            Source::Revision { hash } => {
+                // The file as a commit has it (#119): like the right side of that commit's diff.
+                let Some((_, range)) = lines else {
+                    let exists = !crate::core::ssh::is_remote(&p.url) && join_repo_path(&p.url, &request.path).exists();
+                    return Some(HistoryFilter { path: request.path.clone(), lines: None, rev: if exists { "HEAD".into() } else { hash.clone() } });
+                };
+                Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone() })
+            }
         }
     }
 
@@ -313,6 +322,7 @@ impl App {
         p.compare_collapsed.clear();
         p.compare_error = None;
         p.browsed_path = None;
+        p.revision_view = None;
         p.tab = ProjectTab::Changes;
         self.list_visible = true;
         self.project_mut(id).expect("project").load_comparison();
@@ -381,6 +391,7 @@ impl App {
         p.log_all_branches = false;
         p.log_query.set_text("");
         p.browsed_path = None;
+        p.revision_view = None;
         p.tab = ProjectTab::Log;
         p.commits.clear();
         p.selected_commit_id = None;
@@ -429,6 +440,7 @@ impl App {
         let Some(sel) = p.compare_selected_id.clone() else { return };
         let Some(change) = p.compare_changes.iter().find(|c| ChangeRow::change_id(c) == sel).cloned() else { return };
         self.leave_loose_file();
+        self.project_mut(id).expect("project").revision_view = None;
         let p = self.project(id).expect("project");
         if p.browsed_path.as_deref() != Some(change.path.as_str()) {
             self.project_mut(id).expect("project").browsed_path = None;
@@ -578,6 +590,6 @@ pub fn counts_in_head(request: &DiffRequest, side: Side) -> bool {
         Source::File => true,
         // The working tree beside the index (#35) is still the working tree.
         Source::Worktree { base } => side == Side::Right && (!request.is_against_head() || base == INDEX_REV),
-        Source::Commit { .. } | Source::Staged { .. } => false,
+        Source::Commit { .. } | Source::Staged { .. } | Source::Revision { .. } => false,
     }
 }

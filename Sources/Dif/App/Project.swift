@@ -152,7 +152,7 @@ final class Project: Identifiable {
     @ObservationIgnored private var iconLooked = false
 
     var tab: ProjectTab = .changes {
-        didSet { if tab != oldValue { viewerClosed = false } }
+        didSet { if tab != oldValue { viewerClosed = false; revisionView = nil } }
     }
     /// The file on screen was closed with the × in the viewer's header (#87): the viewer shows nothing, rather than the
     /// list's first file, until a file is picked again. Picking anything, in a list, the tree or a search, lets go of it.
@@ -160,7 +160,10 @@ final class Project: Identifiable {
 
     // Local changes
     var selectedChangeID: String? {
-        didSet { if selectedChangeID != nil { viewerClosed = false } }
+        didSet {
+            if selectedChangeID != nil { viewerClosed = false }
+            if selectedChangeID != oldValue { revisionView = nil }
+        }
     }
     /// Every selected row of the Changes list, for commands that act on several files. Includes `selectedChangeID`.
     var selectedChangeIDs: Set<String> = []
@@ -209,7 +212,15 @@ final class Project: Identifiable {
     /// A file opened by its path (from the tree or a search) rather than picked in the Changes or Log list.
     /// The viewer keeps following it: a diff while it has local changes, the plain file otherwise.
     var browsedPath: String? {
-        didSet { if browsedPath != nil { viewerClosed = false } }
+        didSet {
+            if browsedPath != nil { viewerClosed = false }
+            revisionView = nil
+        }
+    }
+    /// A file as a commit had it, opened from the Annotate column's menu (#119). It stays on screen until something
+    /// else is picked: a row of a list, a file, a tab. Picking any of them lets go of it.
+    var revisionView: DiffRequest? {
+        didSet { if revisionView != nil { viewerClosed = false } }
     }
 
     // Files
@@ -267,7 +278,9 @@ final class Project: Identifiable {
     var compareCounts: CompareCounts?
     var hasMoreCommits = true
     var isLoadingLog = false
-    var selectedCommitID: String?
+    var selectedCommitID: String? {
+        didSet { if selectedCommitID != oldValue { revisionView = nil } }
+    }
     var commitFiles: [FileChange] = []
     var commitBody = ""
     /// The branches that hold the selected commit (#82), local ones first; nil while they are read.
@@ -280,7 +293,10 @@ final class Project: Identifiable {
     /// one commit is picked.
     var combined: [String: (after: String, before: String?)]?
     var selectedCommitFileID: String? {
-        didSet { if selectedCommitFileID != nil { viewerClosed = false } }
+        didSet {
+            if selectedCommitFileID != nil { viewerClosed = false }
+            if selectedCommitFileID != oldValue { revisionView = nil }
+        }
     }
     var commitCollapsed: Set<String> = []
 
@@ -295,7 +311,10 @@ final class Project: Identifiable {
     var comparison: Comparison?
     var compareChanges: [FileChange] = []
     var compareSelectedID: String? {
-        didSet { if compareSelectedID != nil { viewerClosed = false } }
+        didSet {
+            if compareSelectedID != nil { viewerClosed = false }
+            if compareSelectedID != oldValue { revisionView = nil }
+        }
     }
     var compareCollapsed: Set<String> = []
     var isLoadingCompare = false

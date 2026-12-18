@@ -1026,6 +1026,7 @@ impl App {
         p.log_author = author;
         p.history = None;
         p.browsed_path = None;
+        p.revision_view = None;
         p.tab = ProjectTab::Log;
         p.selected_commit_id = Some(hash.clone());
         p.selected_commit_ids = [hash.clone()].into_iter().collect();

@@ -7,7 +7,7 @@ use crate::app::project::{ProjectId, ProjectTab};
 use crate::app::viewer::ViewerEvent;
 use crate::app::{ids, App, ClipboardCommand};
 use crate::canvas::CanvasAction;
-use crate::core::diff::Content;
+use crate::core::diff::{Content, Source};
 use crate::core::lang::l;
 use crate::core::lf;
 use crate::core::remote::ConflictBase;
@@ -442,6 +442,21 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) 
     ui.label_with(Rect::new(x, rect.y, name_w + 1.0, rect.h), &name, name_font, t.status(request.kind), Align::Left, Overflow::EllipsisMiddle);
     x += name_w + t.s(6.0);
     let mut rest = room - name_w - t.s(6.0);
+    // The file as a commit has it (#119): "Cart.kt @ c90b9f8".
+    let revision = match &request.source {
+        Source::Revision { hash } => Some(hash.chars().take(7).collect::<String>()),
+        _ => None,
+    };
+    if let Some(short) = &revision {
+        let text = format!("@ {short}");
+        let font = t.mono(11.5);
+        let w = ui.text_width(&text, font).ceil().min(rest.max(0.0));
+        if w > t.s(20.0) {
+            ui.label_with(Rect::new(x, rect.y, w + 1.0, rect.h), &text, font, t.text2, Align::Left, Overflow::Ellipsis);
+            x += w + t.s(6.0);
+            rest -= w + t.s(6.0);
+        }
+    }
     if let Some(old) = request.old_path.as_ref().filter(|o| **o != request.path) {
         let text = format!("← {}", crate::core::util::file_name(old));
         let w = ui.text_width(&text, t.font(11.5)).ceil().min(rest.max(0.0));
@@ -464,6 +479,9 @@ fn viewer_header(app: &mut App, ui: &mut Ui, id: Option<ProjectId>, rect: Rect) 
     };
     // The time taken to load, diff and highlight the file: here, not in the header, where it was a number that changed
     // with every file.
+    if let Some(short) = &revision {
+        tip = format!("{tip}\n{}", lf!("As commit {short} has it · read-only", "提交 {short} 里的版本 · 只读"));
+    }
     let ms = app.viewer.load_milliseconds;
     if ms > 0.0 {
         let ms = format!("{ms:.0}");

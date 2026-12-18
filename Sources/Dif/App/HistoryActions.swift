@@ -105,7 +105,7 @@ extension AppStore {
         case .file: return true
         // The working tree beside the index (#35) is still the working tree.
         case .worktree(let base): return side == .right && (!request.isAgainstHead || base == Git.indexRev)
-        case .commit, .staged: return false
+        case .commit, .staged, .revision: return false
         }
     }
 
@@ -171,6 +171,13 @@ extension AppStore {
             if lines.side == .left {
                 guard let parent else { return nil }
                 return HistoryFilter(path: request.oldPath ?? request.path, lines: oneBased(lines.range), rev: parent)
+            }
+            return HistoryFilter(path: request.path, lines: oneBased(lines.range), rev: hash)
+        case .revision(let hash):
+            // The file as a commit has it (#119): like the right side of that commit's diff.
+            guard let lines else {
+                let exists = !project.isRemote && FileManager.default.fileExists(atPath: project.url.appendingPathComponent(request.path).path)
+                return HistoryFilter(path: request.path, rev: exists ? "HEAD" : hash)
             }
             return HistoryFilter(path: request.path, lines: oneBased(lines.range), rev: hash)
         }

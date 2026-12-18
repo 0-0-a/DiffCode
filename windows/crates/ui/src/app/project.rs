@@ -227,6 +227,9 @@ pub struct Project {
     /// A file opened by its path (from the tree or a search) rather than picked in the Changes or Log list.
     /// The viewer keeps following it: a diff while it has local changes, the plain file otherwise.
     pub browsed_path: Option<String>,
+    /// A file as a commit had it, opened from the Annotate column's menu (#119). It stays on screen until something
+    /// else is picked: a row of a list, a file, a tab. Picking any of them lets go of it.
+    pub revision_view: Option<crate::core::diff::DiffRequest>,
     /// The file on screen was closed with the × in the viewer's header (#87), on this tab: the viewer shows nothing,
     /// rather than the list's first file, until a file is picked again (see `viewer_stays_closed`).
     pub viewer_closed: Option<ProjectTab>,
@@ -373,6 +376,7 @@ impl Project {
             conflict_base: ConflictBase::Head,
             prefilled_message: None,
             browsed_path: None,
+            revision_view: None,
             viewer_closed: None,
             tree_selected_id: None,
             tree_expanded: HashSet::new(),
@@ -509,6 +513,7 @@ impl Project {
     pub fn viewer_stays_closed(&self) -> bool {
         self.viewer_closed == Some(self.tab)
             && self.browsed_path.is_none()
+            && self.revision_view.is_none()
             && match self.tab {
                 ProjectTab::Changes if self.comparison.is_some() => self.compare_selected_id.is_none(),
                 ProjectTab::Changes => self.selected_change_id.is_none(),

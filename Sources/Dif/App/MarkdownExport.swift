@@ -29,7 +29,7 @@ extension ViewerModel {
             images.base = file.deletingLastPathComponent()
             images.root = request.root
         }
-        if case .commit(let hash, _) = request.source {
+        if let hash = request.commitShown {
             images.revision = .init(commit: hash, folder: (request.path as NSString).deletingLastPathComponent, repository: request.root)
         }
         return (text, MarkdownDocument.parse(text), images, name, local ? file.deletingLastPathComponent() : nil)

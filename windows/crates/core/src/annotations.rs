@@ -17,6 +17,10 @@ pub struct AnnotationEntry {
     pub label: String,
     /// 0 for the oldest commit in the file, 1 for the newest.
     pub recency: f64,
+    /// The file's path in this commit, and the commit before it that had the file with its path there (None when
+    /// this commit added it); see `BlameEntry`.
+    pub path: String,
+    pub previous: Option<(String, String)>,
 }
 
 impl AnnotationEntry {
@@ -30,6 +34,8 @@ pub struct LineAnnotations {
     pub entries: Vec<AnnotationEntry>,
     /// The entry of each line, in order; None for a line that is not committed yet.
     pub lines: Vec<Option<u32>>,
+    /// Where each line was in its commit's version of the file (0-based), as `lines` has them; None when not known.
+    pub origins: Vec<Option<u32>>,
     /// Width of the column, in character cells.
     pub columns: usize,
 }
@@ -42,6 +48,8 @@ impl LineAnnotations {
     pub fn from_blame(blame: &Blame, line_count: usize) -> Self {
         let mut lines = blame.lines.clone();
         lines.resize(line_count, None);
+        let mut origins = blame.origins.clone();
+        origins.resize(line_count, None);
         // Recency by rank rather than by date, so a file with one ancient commit still shades its recent ones apart.
         let mut order: Vec<usize> = (0..blame.entries.len()).collect();
         order.sort_by_key(|&i| blame.entries[i].date);
@@ -69,14 +77,16 @@ impl LineAnnotations {
                 summary: e.summary.clone(),
                 label: format!("{} {}", date_text(e.date), names[i]),
                 recency: recency[i],
+                path: e.path.clone(),
+                previous: e.previous.clone(),
             })
             .collect();
-        LineAnnotations { entries, lines, columns: 11 + widest.max(4) }
+        LineAnnotations { entries, lines, origins, columns: 11 + widest.max(4) }
     }
 
     /// A column of the given width with nothing in it yet: holds the text in place while the blame runs.
     pub fn placeholder(columns: usize, line_count: usize) -> Self {
-        LineAnnotations { entries: Vec::new(), lines: vec![None; line_count], columns }
+        LineAnnotations { entries: Vec::new(), lines: vec![None; line_count], origins: vec![None; line_count], columns }
     }
 
     pub fn is_placeholder(&self) -> bool {
@@ -92,6 +102,12 @@ impl LineAnnotations {
         self.index_at_line(line).map(|i| &self.entries[i as usize])
     }
 
+    /// Where `line` was in its commit's version of the file (0-based), when it has a commit.
+    pub fn origin_at_line(&self, line: usize) -> Option<usize> {
+        self.index_at_line(line)?;
+        self.origins.get(line).copied().flatten().map(|o| o as usize)
+    }
+
     /// The first line of a run of lines from the same commit, where its label goes.
     pub fn is_run_start(&self, line: usize) -> bool {
         line == 0 || line >= self.lines.len() || self.lines[line - 1] != self.lines[line]
@@ -102,6 +118,9 @@ impl LineAnnotations {
         let start = edit.start.min(self.lines.len());
         let end = (start + edit.removed).min(self.lines.len());
         self.lines.splice(start..end, std::iter::repeat_n(None, edit.inserted));
+        if self.origins.len() >= end {
+            self.origins.splice(start..end, std::iter::repeat_n(None, edit.inserted));
+        }
     }
 }
 
@@ -139,8 +158,10 @@ mod tests {
                 BlameEntry { hash: "b".repeat(40), author: "Bo".into(), date: 100, ..Default::default() },
             ],
             lines: vec![Some(0), Some(0), Some(1)],
+            origins: vec![Some(0), Some(1), Some(0)],
         };
         let a = LineAnnotations::from_blame(&blame, 4);
+        assert_eq!(a.origins, vec![Some(0), Some(1), Some(0), None]);
         assert_eq!(a.lines.len(), 4);
         assert_eq!(a.entries[0].recency, 1.0);
         assert_eq!(a.entries[1].recency, 0.0);
@@ -152,9 +173,10 @@ mod tests {
 
     #[test]
     fn edits_uncommit_lines() {
-        let mut a = LineAnnotations { entries: Vec::new(), lines: vec![Some(0), Some(1), Some(2)], columns: 15 };
+        let mut a = LineAnnotations { entries: Vec::new(), lines: vec![Some(0), Some(1), Some(2)], origins: vec![Some(0), Some(5), Some(6)], columns: 15 };
         a.apply(LineEdit { start: 1, removed: 1, inserted: 2 });
         assert_eq!(a.lines, vec![Some(0), None, None, Some(2)]);
+        assert_eq!(a.origins, vec![Some(0), None, None, Some(6)], "the places in the commits follow the lines");
         assert_eq!(cut("中文名字很长", 6), "中文…");
     }
 }

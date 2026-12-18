@@ -117,10 +117,10 @@ extension ViewerModel {
         let source = doc.right.lines.joined(separator: "\n")
         if markdownDocument !== doc {
             markdownDocument = doc
-            // A commit's version shows the pictures of the same commit, read with git (on the other computer too, for a
+            // A commit's version (and a file at a commit, #119) shows the pictures of the same commit, read with git (on the other computer too, for a
             // repository there); otherwise they are read from this computer's working tree.
             var revision: MarkdownImages.Revision?
-            if case .commit(let hash, _) = request.source {
+            if let hash = request.commitShown {
                 revision = .init(commit: hash, folder: (request.path as NSString).deletingLastPathComponent, repository: request.root)
             }
             if let shown = markdownFile, shown.root == request.root, shown.path == request.path {

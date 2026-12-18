@@ -480,6 +480,10 @@ final class CodeCanvasView: NSView {
     private(set) var contextHunk: Int?
     /// Where the pointer was when the context menu opened, for opening the file there in another editor.
     private(set) var contextEditorLocation: (line: Int, column: Int)?
+    /// The context menu was asked for over the Annotate column (#119), and the line of the right side it was at (nil
+    /// below the last line): the column has a menu of its own.
+    private(set) var contextInAnnotations = false
+    private(set) var contextAnnotationLine: Int?
 
     /// Gives every change a tick for the next commit, and pales the lines that stay out of it.
     var commitTicks: CommitTicks? {
@@ -3159,12 +3163,26 @@ final class CodeCanvasView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         contextHunk = hunkIndex(at: point)
         contextEditorLocation = editorLocation(at: point)
+        contextInAnnotations = annotationWidth > 0 && point.x >= annotationX && point.x < annotationX + annotationWidth
+        contextAnnotationLine = contextInAnnotations ? rightLine(row: rowAt(.right, y: point.y + resolveScroll().right)) : nil
+        // The menu takes the place of the commit's card.
+        if contextInAnnotations { setHoveredAnnotation(nil) }
     }
 
     /// The change a context menu is for, set directly (the debug hooks build menus without a click).
     func noteContextHunk(_ index: Int?) {
         contextHunk = index
         contextEditorLocation = nil
+        contextInAnnotations = false
+        contextAnnotationLine = nil
+    }
+
+    /// A context menu for the Annotate column at `line` of the right side, set directly (for the debug hooks).
+    func noteContextAnnotation(line: Int?) {
+        contextHunk = nil
+        contextEditorLocation = nil
+        contextInAnnotations = true
+        contextAnnotationLine = line
     }
 
     /// Where F4 would open the file for the place under `point` (see `editorLocation()`).

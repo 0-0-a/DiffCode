@@ -10,6 +10,12 @@ struct Blame: Equatable {
         var email: String
         var date: Date
         var summary: String
+        /// The file's path in this commit (renamed since, it is not the path blamed).
+        var path = ""
+        /// The commit before this one that had the file, and its path there (`previous` in the porcelain): where the
+        /// lines this commit changed came from. Nil for the commit that added the file.
+        var previousHash: String?
+        var previousPath: String?
 
         var shortHash: String { String(hash.prefix(7)) }
     }
@@ -17,6 +23,8 @@ struct Blame: Equatable {
     var entries: [Entry] = []
     /// The entry of each line, in order; -1 for a line that is not committed yet.
     var lines: [Int32] = []
+    /// Where each line was in its commit's version of the file (0-based); -1 for a line that is not committed yet.
+    var origins: [Int32] = []
 }
 
 extension Git {
@@ -38,6 +46,7 @@ extension Git {
         var current: Int32 = -1
         var describing = false
         var finalLine = 0
+        var originLine = 0
 
         func isHex(_ b: UInt8) -> Bool { (b >= 48 && b <= 57) || (b >= 97 && b <= 102) }
         func text(_ bytes: UnsafeBufferPointer<UInt8>, _ from: Int, _ to: Int) -> String {
@@ -65,20 +74,24 @@ extension Git {
                     guard finalLine > 0 else { continue }
                     if blame.lines.count < finalLine {
                         blame.lines.append(contentsOf: repeatElement(-1, count: finalLine - blame.lines.count))
+                        blame.origins.append(contentsOf: repeatElement(-1, count: finalLine - blame.origins.count))
                     }
                     blame.lines[finalLine - 1] = current
+                    blame.origins[finalLine - 1] = current >= 0 && originLine > 0 ? Int32(originLine - 1) : -1
                 } else if end - start >= 41, bytes[start + 40] == 0x20, (0..<40).allSatisfy({ isHex(bytes[start + $0]) }) {
                     // Header: hash, line in the original file, line in this one, [lines in the group].
                     let hash = text(bytes, start, start + 40)
                     var cursor = start + 41
-                    while cursor < end, bytes[cursor] != 0x20 { cursor += 1 }
-                    cursor += 1
-                    var number = 0
-                    while cursor < end, bytes[cursor] >= 48, bytes[cursor] <= 57 {
-                        number = number * 10 + Int(bytes[cursor] - 48)
+                    var numbers = [0, 0]
+                    for k in 0..<2 {
+                        while cursor < end, bytes[cursor] >= 48, bytes[cursor] <= 57 {
+                            numbers[k] = numbers[k] * 10 + Int(bytes[cursor] - 48)
+                            cursor += 1
+                        }
                         cursor += 1
                     }
-                    finalLine = number
+                    originLine = numbers[0]
+                    finalLine = numbers[1]
                     if hash == uncommittedHash {
                         current = -1
                         describing = false
@@ -91,6 +104,18 @@ extension Git {
                         blame.entries.append(Blame.Entry(hash: hash, author: "", email: "", date: .distantPast, summary: ""))
                         describing = true
                     }
+                } else if current >= 0, !blame.entries[Int(current)].path.isEmpty {
+                    // A commit's details are given once; its file's name again only when it had more than one.
+                    continue
+                } else if current >= 0, hasPrefix(bytes, start, end, "previous ") {
+                    // "previous <hash> <path>": the commit before, and the file's path there.
+                    let index = Int(current)
+                    if end - start >= 50, bytes[start + 49] == 0x20 {
+                        blame.entries[index].previousHash = text(bytes, start + 9, start + 49)
+                        blame.entries[index].previousPath = unquotePath(text(bytes, start + 50, end))
+                    }
+                } else if current >= 0, hasPrefix(bytes, start, end, "filename ") {
+                    blame.entries[Int(current)].path = unquotePath(text(bytes, start + 9, end))
                 } else if describing, current >= 0 {
                     let index = Int(current)
                     if hasPrefix(bytes, start, end, "author ") {
@@ -109,6 +134,33 @@ extension Git {
             }
         }
         return blame
+    }
+
+    /// A path as git writes it in the porcelain: as it is, or in double quotes with C escapes when it has a quote,
+    /// a backslash or a control character in it (the rest stays as it is, `core.quotePath` being off).
+    static func unquotePath(_ text: String) -> String {
+        let bytes = Array(text.utf8)
+        guard bytes.count >= 2, bytes.first == 0x22, bytes.last == 0x22 else { return text }
+        var out: [UInt8] = []
+        var i = 1
+        let end = bytes.count - 1
+        while i < end {
+            let b = bytes[i]
+            guard b == 0x5C, i + 1 < end else { out.append(b); i += 1; continue }
+            let next = bytes[i + 1]
+            if next >= 0x30, next <= 0x37 {
+                // Up to three octal digits: one byte.
+                var value = 0, k = i + 1
+                while k < end, k < i + 4, bytes[k] >= 0x30, bytes[k] <= 0x37 { value = value * 8 + Int(bytes[k] - 0x30); k += 1 }
+                out.append(UInt8(truncatingIfNeeded: value))
+                i = k
+                continue
+            }
+            let escapes: [UInt8: UInt8] = [0x6E: 0x0A, 0x74: 0x09, 0x72: 0x0D, 0x61: 0x07, 0x62: 0x08, 0x66: 0x0C, 0x76: 0x0B]
+            out.append(escapes[next] ?? next)
+            i += 2
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 }
 
@@ -353,5 +405,20 @@ extension Hunk {
         low = max(low, 0)
         high = min(high, oldCount - 1)
         return low <= high ? low...high : nil
+    }
+
+    /// The line of the old text where `line` of the new text was (0-based): an unchanged line where it stood, a line
+    /// of a change where the change starts in the old text (where new lines went in, for lines only added).
+    /// - Parameter hunks: in order, as `git diff -U0` gives them.
+    static func oldLine(forNew line: Int, in hunks: [Hunk], oldCount: Int) -> Int {
+        var delta = 0
+        for h in hunks {
+            if line < h.rightStart { break }
+            if line < h.rightStart + h.rightCount {
+                return max(0, min(h.leftStart, oldCount - 1))
+            }
+            delta = h.leftStart + h.leftCount - (h.rightStart + h.rightCount)
+        }
+        return max(0, min(line + delta, oldCount - 1))
     }
 }

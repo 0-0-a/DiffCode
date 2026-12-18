@@ -5,6 +5,7 @@
 //! frame; views are functions that draw the state and change it directly.
 
 pub mod ai_actions;
+pub mod annotation_menu;
 pub mod auto_fetch;
 pub mod branch_actions;
 pub mod change_tree;
@@ -821,6 +822,11 @@ impl App {
             ViewerEvent::RevertHunk(index) => self.rollback_hunk(index),
             ViewerEvent::ToggleCommitHunk(index) => self.toggle_commit_hunk(index),
             ViewerEvent::OpenAnnotation(entry) => self.open_annotation(entry),
+            ViewerEvent::AnnotationMenu { at, line } => {
+                // The Annotate column has a menu of its own (#119).
+                let items = self.annotation_menu(line, self.viewer.canvas.annotations());
+                self.menu = Some(Menu::new(at, items));
+            }
             ViewerEvent::ContextMenu { at, hunk } => {
                 self.context_hunk = hunk;
                 let items = self.viewer_context_menu();
@@ -1744,6 +1750,13 @@ impl App {
             }
             p.viewer_closed = None;
         }
+        // A file as a commit had it, from the Annotate column (#119): it stays until something else is picked.
+        if let Some(request) = self.project(id).and_then(|p| p.revision_view.clone()) {
+            if self.viewer.request.as_ref() != Some(&request) {
+                self.viewer.open(request, None, false);
+            }
+            return;
+        }
         let head = self.project(id).and_then(|p| p.status.head_oid.clone());
         self.viewer.set_base_stamp(head.clone());
         let ignore_ws = self.settings.ignore_whitespace;
@@ -1862,6 +1875,7 @@ impl App {
         let Some(sel) = p.selected_change_id.clone() else { return };
         let Some(change) = p.changes().iter().find(|c| ChangeRow::change_id(c) == sel).cloned() else { return };
         self.leave_loose_file();
+        self.project_mut(id).expect("project").revision_view = None;
         let p = self.project(id).expect("project");
         // Picking another change ends browsing; the highlight following the browsed file does not.
         if p.browsed_path.as_deref() != Some(change.path.as_str()) {
@@ -1898,10 +1912,12 @@ impl App {
     pub fn picked_in_log(&mut self, id: ProjectId, commit_changed: bool) {
         self.leave_loose_file();
         let Some(p) = self.project_mut(id) else { return };
-        if p.browsed_path.is_none() {
+        if p.browsed_path.is_none() && p.revision_view.is_none() {
             return;
         }
+        // (Ends a file at a commit opened from the Annotate column too.)
         p.browsed_path = None;
+        p.revision_view = None;
         // A click on the row that is already selected changes nothing, so nothing else would bring its diff back.
         if commit_changed {
             self.commit_selection_changed(id);
@@ -2025,6 +2041,7 @@ impl App {
             if p.tab != tab {
                 p.tab = tab;
                 p.browsed_path = None;
+                p.revision_view = None;
                 self.sync_viewer();
             }
         }
@@ -2153,6 +2170,7 @@ impl App {
         }
         let Some(p) = self.project_mut(id) else { return };
         // What had the file on screen picked lets go of it, so that picking it again opens it.
+        p.revision_view = None;
         if let Some(path) = p.browsed_path.take() {
             if p.tree_selected_id.as_deref() == Some(TreeRow::file_id(&path).as_str()) {
                 p.tree_selected_id = None;
@@ -2176,6 +2194,7 @@ impl App {
         let head = self.project(id).and_then(|p| p.status.head_oid.clone());
         if let Some(p) = self.project_mut(id) {
             p.browsed_path = Some(path.clone());
+            p.revision_view = None;
         }
         self.viewer.set_base_stamp(head);
         self.mark_in_changes(&path, id);

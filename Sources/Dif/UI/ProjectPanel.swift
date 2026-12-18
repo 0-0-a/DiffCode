@@ -158,7 +158,12 @@ struct ChangesList: View {
             } else if rows.isEmpty {
                 EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
             } else {
-                KeyboardList(rows: rows, selection: $project.selectedChangeID, multiSelection: $project.selectedChangeIDs,
+                KeyboardList(rows: rows,
+                             selection: Binding(get: { project.selectedChangeID }, set: { id in
+                                 project.selectedChangeID = id
+                                 store.pickedInChanges(project)
+                             }),
+                             multiSelection: $project.selectedChangeIDs,
                              focusToken: store.listFocusToken,
                              onKey: { event, row in handleKey(event, row, rows) },
                              onDoubleClick: { row in
@@ -511,7 +516,12 @@ struct ComparisonList: View {
             } else if rows.isEmpty {
                 EmptyListState(symbol: "line.3.horizontal.decrease.circle", title: L("No files match", "没有匹配的文件"), detail: "")
             } else {
-                KeyboardList(rows: rows, selection: $project.compareSelectedID, focusToken: store.listFocusToken,
+                KeyboardList(rows: rows,
+                             selection: Binding(get: { project.compareSelectedID }, set: { id in
+                                 project.compareSelectedID = id
+                                 store.pickedInChanges(project)
+                             }),
+                             focusToken: store.listFocusToken,
                              onKey: { event, row in handleKey(event, row, rows) },
                              onDoubleClick: { row in
                                  if row.file != nil { store.focusViewer() } else { toggle(row) }

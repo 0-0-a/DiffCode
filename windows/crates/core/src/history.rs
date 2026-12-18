@@ -17,6 +17,11 @@ pub struct BlameEntry {
     /// Seconds since 1970.
     pub date: i64,
     pub summary: String,
+    /// The file's path in this commit (renamed since, it is not the path blamed).
+    pub path: String,
+    /// The commit before this one that had the file, and its path there (`previous` in the porcelain): where the
+    /// lines this commit changed came from. None for the commit that added the file.
+    pub previous: Option<(String, String)>,
 }
 
 impl BlameEntry {
@@ -31,6 +36,8 @@ pub struct Blame {
     pub entries: Vec<BlameEntry>,
     /// The entry of each line, in order; None for a line that is not committed yet.
     pub lines: Vec<Option<u32>>,
+    /// Where each line was in its commit's version of the file (0-based); None for a line that is not committed yet.
+    pub origins: Vec<Option<u32>>,
 }
 
 pub const UNCOMMITTED_HASH: &str = "0000000000000000000000000000000000000000";
@@ -54,6 +61,7 @@ pub fn parse_blame(data: &[u8]) -> Blame {
     let mut current: Option<u32> = None;
     let mut describing = false;
     let mut final_line = 0usize;
+    let mut origin_line = 0usize;
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let is_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
 
@@ -68,18 +76,20 @@ pub fn parse_blame(data: &[u8]) -> Blame {
             }
             if blame.lines.len() < final_line {
                 blame.lines.resize(final_line, None);
+                blame.origins.resize(final_line, None);
             }
             blame.lines[final_line - 1] = current;
+            blame.origins[final_line - 1] =
+                if current.is_some() && origin_line > 0 { Some(origin_line as u32 - 1) } else { None };
         } else if line.len() >= 41 && line[40] == b' ' && line[..40].iter().all(|&b| is_hex(b)) {
             // Header: hash, line in the original file, line in this one, [lines in the group].
             let hash = &line[..40];
             let mut fields = line[41..].split(|&b| b == b' ');
-            fields.next();
-            final_line = fields
-                .next()
-                .and_then(|f| std::str::from_utf8(f).ok())
-                .and_then(|f| f.parse().ok())
-                .unwrap_or(0);
+            let mut number = || {
+                fields.next().and_then(|f| std::str::from_utf8(f).ok()).and_then(|f| f.parse().ok()).unwrap_or(0)
+            };
+            origin_line = number();
+            final_line = number();
             if hash == UNCOMMITTED_HASH.as_bytes() {
                 current = None;
                 describing = false;
@@ -93,6 +103,15 @@ pub fn parse_blame(data: &[u8]) -> Blame {
                 current = Some(index);
                 describing = true;
             }
+        } else if current.is_some_and(|i| !blame.entries[i as usize].path.is_empty()) {
+            // A commit's details are given once; its file's name again only when it had more than one.
+        } else if let (Some(index), Some(rest)) = (current, line.strip_prefix(b"previous ")) {
+            // "previous <hash> <path>": the commit before, and the file's path there.
+            if rest.len() > 41 && rest[40] == b' ' {
+                blame.entries[index as usize].previous = Some((text(&rest[..40]), unquote_path(&text(&rest[41..]))));
+            }
+        } else if let (Some(index), Some(rest)) = (current, line.strip_prefix(b"filename ")) {
+            blame.entries[index as usize].path = unquote_path(&text(rest));
         } else if describing {
             let Some(index) = current else { continue };
             let entry = &mut blame.entries[index as usize];
@@ -110,6 +129,51 @@ pub fn parse_blame(data: &[u8]) -> Blame {
         }
     }
     blame
+}
+
+/// A path as git writes it in the porcelain: as it is, or in double quotes with C escapes when it has a quote, a
+/// backslash or a control character in it (the rest stays as it is, `core.quotePath` being off).
+pub fn unquote_path(text: &str) -> String {
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'"' || bytes[bytes.len() - 1] != b'"' {
+        return text.to_string();
+    }
+    let end = bytes.len() - 1;
+    let mut out = Vec::with_capacity(end);
+    let mut i = 1;
+    while i < end {
+        let b = bytes[i];
+        if b != b'\\' || i + 1 >= end {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        let next = bytes[i + 1];
+        if (b'0'..=b'7').contains(&next) {
+            // Up to three octal digits: one byte.
+            let mut value = 0u32;
+            let mut k = i + 1;
+            while k < end && k < i + 4 && (b'0'..=b'7').contains(&bytes[k]) {
+                value = value * 8 + u32::from(bytes[k] - b'0');
+                k += 1;
+            }
+            out.push(value as u8);
+            i = k;
+            continue;
+        }
+        out.push(match next {
+            b'n' => b'\n',
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b'f' => 0x0C,
+            b'v' => 0x0B,
+            other => other,
+        });
+        i += 2;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 // MARK: - File and line history
@@ -358,6 +422,32 @@ pub fn old_lines_for_new(lines: (usize, usize), hunks: &[Hunk], old_count: usize
     let low = low.max(0);
     let high = high.min(old_count as isize - 1);
     (low <= high).then_some((low as usize, high as usize))
+}
+
+/// The line of the old text where `line` of the new text was (0-based): an unchanged line where it stood, a line of
+/// a change where the change starts in the old text (where new lines went in, for lines only added).
+/// `hunks` are in order, as `git diff -U0` gives them.
+pub fn old_line_for_new(line: usize, hunks: &[Hunk], old_count: usize) -> usize {
+    let last = old_count.saturating_sub(1) as isize;
+    let line = line as isize;
+    let mut delta: isize = 0;
+    for h in hunks {
+        let (ls, lc, rs, rc) = (h.left_start as isize, h.left_count as isize, h.right_start as isize, h.right_count as isize);
+        if line < rs {
+            break;
+        }
+        if line < rs + rc {
+            return ls.min(last).max(0) as usize;
+        }
+        delta = ls + lc - (rs + rc);
+    }
+    (line + delta).min(last).max(0) as usize
+}
+
+/// Where `line` (0-based) of `new` was in `old`, by the diff the viewer shows; None when the two cannot be compared.
+pub fn previous_line(line: usize, new: &[u8], old: &[u8], near: &Path) -> Option<usize> {
+    let hunks = diff::compute_hunks(Some(old), Some(new), false, near)?;
+    Some(old_line_for_new(line, &hunks, git::line_count_of(old)))
 }
 
 // MARK: - Commit graph
@@ -1080,6 +1170,117 @@ refs/tags/v1\x1fv1\x1ftagobj\x1fpeeled\x1f\x1f\x1f \x1f50\x1f\x1e";
         let test = git::LogAuthor { name: "Test Author".into(), email: String::new(), commits: 0 };
         assert!(found("", Some(&ada)) && found("cent", Some(&ada)));
         assert!(!found("", Some(&test)));
+    }
+
+    /// The Annotate column's menu (#119): each line's place in its commit, the file's path there, and the commit
+    /// before it with the file's path in that one.
+    #[test]
+    fn blame_keeps_each_lines_place_in_its_commit_and_the_commit_before() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let data = format!(
+            "{a} 1 1 2\nauthor Ana Lima\nauthor-time 100\nsummary first\nboundary\nfilename old/Cart.kt\n\tone\n\
+             {a} 2 2\n\ttwo\n\
+             {b} 2 3 1\nauthor Bo Chen\nauthor-time 200\nsummary second\nprevious {a} \"old/Q\\\"uote\\tTab.kt\"\nfilename src/Cart.kt\n\tTHREE\n\
+             {UNCOMMITTED_HASH} 4 4 1\nauthor Not Committed Yet\nfilename src/Cart.kt\n\tfour\n\
+             {a} 7 5 1\nprevious {b} elsewhere.kt\nfilename elsewhere.kt\n\tfive\n"
+        );
+        let blame = parse_blame(data.as_bytes());
+        assert_eq!(blame.lines, vec![Some(0), Some(0), Some(1), None, Some(0)]);
+        assert_eq!(blame.origins, vec![Some(0), Some(1), Some(1), None, Some(6)], "the line in its commit, 0-based");
+        assert_eq!(blame.entries[0].path, "old/Cart.kt", "a commit's file named again later keeps its first name");
+        assert_eq!(blame.entries[0].previous, None, "the commit that added the file has nothing before it");
+        assert_eq!(blame.entries[1].path, "src/Cart.kt");
+        assert_eq!(blame.entries[1].previous, Some((a.clone(), "old/Q\"uote\tTab.kt".to_string())), "quoted paths are read back");
+
+        let annotations = crate::annotations::LineAnnotations::from_blame(&blame, 6);
+        assert_eq!(annotations.origin_at_line(2), Some(1));
+        assert_eq!(annotations.origin_at_line(3), None, "not committed");
+        assert_eq!(annotations.origin_at_line(5), None, "past the blame");
+        assert_eq!(annotations.entries[1].previous.as_ref().map(|p| p.0.as_str()), Some(a.as_str()));
+    }
+
+    #[test]
+    fn quoted_paths_are_unquoted() {
+        assert_eq!(unquote_path("src/Cart.kt"), "src/Cart.kt");
+        assert_eq!(unquote_path("\"a\\\\b\\\"c\""), "a\\b\"c");
+        assert_eq!(unquote_path("\"tab\\there\\nnew\""), "tab\there\nnew");
+        assert_eq!(unquote_path("\"\\344\\275\\240.kt\""), "你.kt", "octal bytes, as git writes them with quotePath on");
+        assert_eq!(unquote_path("\"购物车.kt\""), "购物车.kt");
+        assert_eq!(unquote_path("\""), "\"");
+    }
+
+    #[test]
+    fn a_line_is_found_again_in_the_commit_before() {
+        // Unchanged lines keep their place; below lines put in, they move up.
+        assert_eq!(old_line_for_new(3, &[], 10), 3);
+        let inserted = [Hunk::lines(2, 0, 2, 3)];
+        assert_eq!(old_line_for_new(1, &inserted, 10), 1);
+        assert_eq!(old_line_for_new(6, &inserted, 10), 3);
+        // A line only added: where it went in.
+        assert_eq!(old_line_for_new(3, &inserted, 10), 2);
+        // A changed line: where its change starts.
+        let modified = [Hunk::lines(3, 2, 3, 4)];
+        assert_eq!(old_line_for_new(3, &modified, 10), 3);
+        assert_eq!(old_line_for_new(6, &modified, 10), 3);
+        assert_eq!(old_line_for_new(7, &modified, 10), 5);
+        // Below lines taken out.
+        assert_eq!(old_line_for_new(1, &[Hunk::lines(1, 3, 1, 0)], 10), 4);
+        // Never past the old text.
+        assert_eq!(old_line_for_new(5, &[Hunk::lines(4, 0, 4, 2)], 4), 3);
+        assert_eq!(old_line_for_new(9, &[], 4), 3);
+        assert_eq!(old_line_for_new(0, &[], 0), 0);
+    }
+
+    /// Against a real repository: the blame follows the file back through a rename, and a line of a commit is found
+    /// in the commit before by the diff the viewer shows.
+    #[test]
+    fn blame_follows_the_file_back_through_its_rename() {
+        let root = std::env::temp_dir().join(format!("diffcode-annotation-menu-{}", crate::diff::unique_name()));
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        let sh = |args: &[&str]| {
+            let out = std::process::Command::new("git").args(args).current_dir(&root).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "Test Author"],
+            &["config", "user.email", "test@example.com"],
+            &["config", "commit.gpgsign", "false"],
+            &["config", "core.autocrlf", "false"],
+        ] {
+            sh(args);
+        }
+        write("old/Cart.kt", "one\ntwo\nthree\nfour\n");
+        sh(&["add", "-A"]);
+        sh(&["commit", "-q", "-m", "Add the cart"]);
+        write("old/Cart.kt", "one\nnew\ntwo\nTHREE\nfour\n");
+        sh(&["commit", "-q", "-am", "Change the cart"]);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        sh(&["mv", "old/Cart.kt", "src/Cart.kt"]);
+        sh(&["commit", "-q", "-m", "Move the cart"]);
+        write("src/Cart.kt", "one\nnew\ntwo\nTHREE\nFOUR\n");
+        sh(&["commit", "-q", "-am", "Shout four"]);
+        let hash = |rev: &str| commit(rev, &root).unwrap().hash;
+        let (add, change, moved, four) = (hash("HEAD~3"), hash("HEAD~2"), hash("HEAD~1"), hash("HEAD"));
+
+        let blame = blame("src/Cart.kt", None, &root).unwrap();
+        let hashes: Vec<&str> = blame.lines.iter().map(|l| blame.entries[l.unwrap() as usize].hash.as_str()).collect();
+        assert_eq!(hashes, [add.as_str(), change.as_str(), add.as_str(), change.as_str(), four.as_str()]);
+        assert_eq!(blame.origins, vec![Some(0), Some(1), Some(1), Some(3), Some(4)]);
+        let changed = &blame.entries[blame.lines[3].unwrap() as usize];
+        assert_eq!(changed.path, "old/Cart.kt", "named as that commit had it");
+        assert_eq!(changed.previous, Some((add.clone(), "old/Cart.kt".to_string())));
+        let shouted = &blame.entries[blame.lines[4].unwrap() as usize];
+        assert_eq!(shouted.previous, Some((moved.clone(), "src/Cart.kt".to_string())));
+        assert_eq!(blame.entries[blame.lines[0].unwrap() as usize].previous, None);
+
+        let new = git::blob(&change, "old/Cart.kt", &root).unwrap();
+        let old = git::blob(&add, "old/Cart.kt", &root).unwrap();
+        assert_eq!(previous_line(3, &new, &old, &root), Some(2), "\"THREE\" where \"three\" was");
+        assert_eq!(previous_line(1, &new, &old, &root), Some(1), "a line only added goes where it went in");
+        assert_eq!(previous_line(4, &new, &old, &root), Some(3));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

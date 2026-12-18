@@ -961,6 +961,11 @@ final class AppStore {
             viewer.clear()
             return
         }
+        // A file as a commit had it, from the Annotate column (#119): it stays until something else is picked.
+        if let request = project.revisionView {
+            if request != viewer.request { viewer.open(request) }
+            return
+        }
         viewer.setBaseStamp(project.status.headOID)
         if let path = project.browsedPath {
             let request = worktreeRequest(for: path, in: project)
@@ -1067,10 +1072,19 @@ final class AppStore {
 
     /// The user picked a commit or one of its files: the viewer goes back to following the Log.
     func pickedInLog(_ project: Project, commitChanged: Bool) {
-        guard project.browsedPath != nil else { return }
+        guard project.browsedPath != nil || project.revisionView != nil else { return }
+        // (Ends a file at a commit opened from the Annotate column too.)
         project.browsedPath = nil
         // A click on the row that is already selected changes nothing, so nothing else would bring its diff back.
         if commitChanged { commitSelectionChanged(project) } else { commitFileSelectionChanged(project) }
+    }
+
+    /// A row of the Changes list was picked, the one already selected too: a file at a commit opened from the Annotate
+    /// column (#119) makes way for what the list has picked.
+    func pickedInChanges(_ project: Project) {
+        guard project.revisionView != nil else { return }
+        project.revisionView = nil
+        syncViewer()
     }
 
     /// Keeps the Changes list's highlight on the file the viewer shows, or on nothing when that file has no changes.
@@ -1582,6 +1596,10 @@ final class AppStore {
 
     func viewerContextMenu() -> NSMenu? {
         guard viewer.request != nil else { return nil }
+        // The Annotate column has a menu of its own (#119).
+        if let canvas = viewer.container?.canvas, canvas.contextInAnnotations, canvas.annotations != nil {
+            return annotationMenu(line: canvas.contextAnnotationLine, in: canvas.annotations)
+        }
         let menu = NSMenu()
         if let canvas = viewer.container?.canvas, canvas.editSelection != nil {
             menu.addItem(ClosureMenuItem(L("Cut", "剪切")) { [weak canvas] in canvas?.cut(nil) })

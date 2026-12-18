@@ -58,6 +58,8 @@ pub enum ViewerEvent {
     ToggleCommitHunk(usize),
     OpenAnnotation(AnnotationEntry),
     ContextMenu { at: Point, hunk: Option<usize> },
+    /// A right-click on the Annotate column (#119), at a line of the right side (None below the last line).
+    AnnotationMenu { at: Point, line: Option<usize> },
     /// The rendered Markdown was right-clicked: where, and the link under the pointer, as written.
     MarkdownMenu { at: Point, link: Option<String> },
     FocusCanvas,
@@ -364,7 +366,7 @@ impl Viewer {
     /// Ctrl+Z takes back.
     pub fn reload_if_stale(&mut self, base: Option<String>) {
         let Some(request) = self.request.clone() else { return };
-        if self.is_loading || matches!(request.source, Source::Commit { .. }) {
+        if self.is_loading || matches!(request.source, Source::Commit { .. } | Source::Revision { .. }) {
             return;
         }
         let current = signature(&request, base.as_deref());
@@ -655,11 +657,12 @@ impl Viewer {
         }
     }
 
-    /// The commit whose pictures the rendered Markdown shows: the request's, for a commit's version.
+    /// The commit whose pictures the rendered Markdown shows: the request's, for a commit's version (or a file at a
+    /// commit, #119).
     pub fn picture_revision(&self) -> Option<crate::markdown::pictures::Revision> {
         let request = self.request.as_ref()?;
         match &request.source {
-            Source::Commit { hash, .. } => Some(crate::markdown::pictures::Revision {
+            Source::Commit { hash, .. } | Source::Revision { hash } => Some(crate::markdown::pictures::Revision {
                 commit: hash.clone(),
                 folder: request.path.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_string()),
                 repository: request.root.clone(),
@@ -972,6 +975,7 @@ impl Viewer {
                     self.events.push(ViewerEvent::OpenAnnotation(entry));
                 }
                 CanvasAction::ContextMenu { at, hunk } => self.events.push(ViewerEvent::ContextMenu { at, hunk }),
+                CanvasAction::AnnotationMenu { at, line } => self.events.push(ViewerEvent::AnnotationMenu { at, line }),
                 CanvasAction::Edited => self.did_edit(),
                 CanvasAction::UserScrolled => self.detached_from_focus = true,
                 // Pulled past an end of the file: straight to the next or previous one, the previous at its last change.
@@ -1537,6 +1541,7 @@ impl Viewer {
                 }
                 Some((request.path.clone(), Some(hash.clone())))
             }
+            Source::Revision { hash } => Some((request.path.clone(), Some(hash.clone()))),
             // The index's version is in no commit and in no file to read.
             Source::Staged { .. } => None,
         }

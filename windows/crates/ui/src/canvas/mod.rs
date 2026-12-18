@@ -115,6 +115,8 @@ pub enum CanvasAction {
     OpenAnnotation(AnnotationEntry),
     /// The right button went down: a context menu for what is under `at` (window coordinates).
     ContextMenu { at: Point, hunk: Option<usize> },
+    /// A right-click on the Annotate column (#119), at a line of the right side (None below the last line).
+    AnnotationMenu { at: Point, line: Option<usize> },
     /// The text was changed here (typed, pasted, undone…).
     Edited,
     /// Scrolled by hand, so keyboard navigation continues from what is on screen.
@@ -2332,6 +2334,17 @@ impl CodeCanvas {
 
         if r.secondary {
             ui.focus(id);
+            let aw = self.annotation_width();
+            if aw > 0.0 && self.annotations.is_some() && mouse.x >= self.annotation_x() && mouse.x < self.annotation_x() + aw {
+                // The Annotate column has a menu of its own (#119), in place of the commit's card.
+                let row = self.row_at(Side::Right, mouse.y + self.resolve().right);
+                let line = if row < 0 { None } else { self.right_line(row as usize) };
+                self.annotation_hover = None;
+                self.hovered_annotation = None;
+                self.actions.push(CanvasAction::AnnotationMenu { at: ui.mouse(), line });
+                ui.consume();
+                return;
+            }
             let hunk = self.hunk_at(mouse);
             let pane = self.pane_at(mouse);
             self.context_location = self.position_at(ui, mouse, pane).and_then(|at| self.editor_place(pane, at));

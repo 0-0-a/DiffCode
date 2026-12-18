@@ -943,6 +943,8 @@ pub enum Source {
     Commit { hash: String, parent: Option<String> },
     /// A plain file from the working tree, no comparison.
     File,
+    /// A file as commit `hash` has it, on its own as a plain file shows (#119); never edited.
+    Revision { hash: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1064,6 +1066,33 @@ fn build(request: &DiffRequest) -> DiffDocument {
             let (buffer, editing) = make_worktree_side(&data, language, &full, None);
             let mut doc = DiffDocument::new(TextBuffer::default(), buffer, Vec::new(), language).plain_file();
             doc.editing = Some(editing);
+            return doc;
+        }
+        Source::Revision { hash } => {
+            let short: String = hash.chars().take(7).collect();
+            let Some(data) = git::blob(hash, &request.path, root) else {
+                return DiffDocument::message(
+                    l("Not in this commit", "这次提交里没有这个文件"),
+                    format!("{} @ {short}", request.path),
+                );
+            };
+            if is_image(&request.path) {
+                return DiffDocument::new(TextBuffer::default(), TextBuffer::default(), Vec::new(), &syntax::PLAIN)
+                    .with_content(Content::Image { old: None, new: Some(data) })
+                    .plain_file();
+            }
+            if text_codec::looks_binary(&data) {
+                return DiffDocument::message(l("Binary file", "二进制文件"), byte_size_string(data.len() as u64));
+            }
+            if data.len() > MAX_TEXT_BYTES {
+                return DiffDocument::message(
+                    l("File too large to display", "文件过大，无法显示"),
+                    byte_size_string(data.len() as u64),
+                );
+            }
+            let mut doc =
+                DiffDocument::new(TextBuffer::default(), make_buffer(Some(&data), language), Vec::new(), language).plain_file();
+            doc.right_title = short;
             return doc;
         }
         Source::Worktree { base } => {

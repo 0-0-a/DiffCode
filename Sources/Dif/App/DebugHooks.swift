@@ -296,6 +296,30 @@ enum DebugHooks {
             } else {
                 FileHandle.standardError.write(Data("viewermenu: \(menu.items.map { $0.isSeparatorItem ? "—" : $0.title })\n".utf8))
             }
+        case "annomenu":
+            // "annomenu:<line>" prints the Annotate column's menu (#119) for that line (1-based), with "(off)" after the
+            // items that cannot be used; "annomenu:<line>|<title prefix>" runs that item.
+            let pieces = argument.split(separator: "|", maxSplits: 1).map(String.init)
+            guard let canvas = store.viewer.container?.canvas else { break }
+            canvas.noteContextAnnotation(line: pieces.first.flatMap { Int($0) }.map { $0 - 1 })
+            guard let menu = store.viewerContextMenu() else { break }
+            if pieces.count == 2 {
+                if let item = menu.items.first(where: { $0.title.hasPrefix(pieces[1]) }), let action = item.action {
+                    if (item as? ClosureMenuItem)?.validateMenuItem(item) == false {
+                        FileHandle.standardError.write(Data("annomenu: \(item.title) is off\n".utf8))
+                    } else {
+                        NSApp.sendAction(action, to: item.target, from: item)
+                    }
+                } else {
+                    FileHandle.standardError.write(Data("annomenu: no item \(pieces[1])\n".utf8))
+                }
+            } else {
+                let titles = menu.items.map { item -> String in
+                    if item.isSeparatorItem { return "—" }
+                    return (item as? ClosureMenuItem)?.validateMenuItem(item) == false ? item.title + " (off)" : item.title
+                }
+                FileHandle.standardError.write(Data("annomenu: \(titles)\n".utf8))
+            }
         case "copychange":
             // "copychange:<hunk>": Copy This Change (#115), onto a pasteboard of the test's own, not the user's; printed.
             let board = NSPasteboard(name: NSPasteboard.Name("app.dif.tests.copychange"))
@@ -1106,7 +1130,7 @@ enum DebugHooks {
                     if let entry = annotations.entry(atLine: line) { labels.append("\(line + 1):\(entry.label)") }
                 }
             }
-            FileHandle.standardError.write(Data("annotate: on=\(viewer.annotating) busy=\(viewer.isBlaming) entries=\(annotations?.entries.count ?? -1) lines=\(annotations?.lines.count ?? -1) committed=\(annotations?.lines.filter { $0 >= 0 }.count ?? -1) columns=\(annotations?.columns ?? -1) ms=\(Int(viewer.blameMilliseconds)) hover=\(viewer.annotationHover.map { "\($0.entry.shortHash)@\(Int($0.anchor.x)),\(Int($0.anchor.y))" } ?? "-") labels=\(labels)\n".utf8))
+            FileHandle.standardError.write(Data("annotate: on=\(viewer.annotating) busy=\(viewer.isBlaming) entries=\(annotations?.entries.count ?? -1) lines=\(annotations?.lines.count ?? -1) committed=\(annotations?.lines.filter { $0 >= 0 }.count ?? -1) columns=\(annotations?.columns ?? -1) ms=\(Int(viewer.blameMilliseconds)) hover=\(viewer.annotationHover.map { "\($0.entry.shortHash)@\(Int($0.anchor.x)),\(Int($0.anchor.y))" } ?? "-") labels=\(labels) focus=\(viewer.container?.canvas.focusLine.map { "\($0.line + 1)" } ?? "-") top=\(viewer.container.map { $0.canvas.topLinePosition().line + 1 } ?? -1) revisionView=\(store.currentProject?.revisionView != nil) editable=\(viewer.editor != nil) viewer=\(describeViewer(store))\n".utf8))
         case "annoclick", "annohover":
             // "annoclick:12": a real click on line 12's label in the Annotate column ("annohover:12": the pointer moves there).
             guard let canvas = store.viewer.container?.canvas, let window = store.window,
@@ -1719,6 +1743,7 @@ enum DebugHooks {
         case .worktree(let base): source = "worktree(\(base.prefix(7)))"
         case .commit(let hash, let parent): source = "commit(\(hash.prefix(7))<-\(parent?.prefix(7) ?? "root"))"
         case .staged(let base): source = "staged(\(base.prefix(7)))"
+        case .revision(let hash): source = "revision(\(hash.prefix(7)))"
         }
         let doc = store.viewer.document
         return "\(request.path) \(source) \(doc?.leftTitle ?? "")→\(doc?.rightTitle ?? "") hunks=\(store.viewer.hunkCount)"

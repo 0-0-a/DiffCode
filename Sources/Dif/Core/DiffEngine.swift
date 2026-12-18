@@ -634,6 +634,8 @@ struct DiffRequest: Equatable {
         case commit(hash: String, parent: String?)
         /// A plain file from the working tree, no comparison.
         case file
+        /// A file as commit `hash` has it, on its own as a plain file shows (#119); never edited.
+        case revision(hash: String)
     }
 
     var root: URL
@@ -657,6 +659,14 @@ struct DiffRequest: Equatable {
     var isStaged: Bool {
         if case .staged = source { return true }
         return false
+    }
+
+    /// The commit whose version of the file is on the right: a commit's diff, or the file at a commit (#119).
+    var commitShown: String? {
+        switch source {
+        case .commit(let hash, _), .revision(let hash): return hash
+        default: return nil
+        }
     }
 }
 
@@ -716,6 +726,24 @@ enum DiffLoader {
             let (buffer, editing) = await makeWorktreeSide(data, language, url: root.appendingPathComponent(request.path), base: nil)
             let doc = DiffDocument(left: .empty, right: buffer, hunks: [], language: language, isPlainFile: true)
             doc.editing = editing
+            return doc
+
+        case .revision(let hash):
+            guard let data = await Git.blob(rev: hash, path: request.path, in: root) else {
+                return .message(L("Not in this commit", "这次提交里没有这个文件"), detail: "\(request.path) @ \(hash.prefix(7))")
+            }
+            if imageExtensions.contains(ext) {
+                return DiffDocument(left: .empty, right: .empty, hunks: [], language: .plain,
+                                    content: .image(old: nil, new: data), isPlainFile: true)
+            }
+            if TextCodec.looksBinary(data) {
+                return .message(L("Binary file", "二进制文件"), detail: data.count.byteSizeString)
+            }
+            if data.count > maxTextBytes {
+                return .message(L("File too large to display", "文件过大，无法显示"), detail: data.count.byteSizeString)
+            }
+            let doc = DiffDocument(left: .empty, right: await makeBuffer(data, language), hunks: [], language: language, isPlainFile: true)
+            doc.rightTitle = String(hash.prefix(7))
             return doc
 
         case .worktree(let base):
