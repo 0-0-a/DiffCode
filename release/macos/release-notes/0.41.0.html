@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>DiffCode 0.41.0</title>
+<style>
+  body { font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 12px 16px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  h3 { font-size: 13px; margin: 12px 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 2px 0; }
+  kbd, code { font: 12px ui-monospace, Menlo, monospace; }
+  hr { border: none; border-top: 1px solid rgba(128, 128, 128, 0.35); margin: 14px 0; }
+</style>
+</head>
+<body>
+<h2>DiffCode 0.41.0</h2>
+
+<h3>新功能</h3>
+<ul>
+  <li><b>按代码结构折叠。</b>行号旁边的箭头收起一个函数、类或缩进的代码块，diff 和单独打开的文件里都有；<kbd>⌘-</kbd> / <kbd>⌘=</kbd> 收起 / 展开光标所在的块，<kbd>⇧⌘-</kbd> / <kbd>⇧⌘=</kbd> 全部收起 / 全部展开。</li>
+  <li><b>复制这一处变更。</b>在 diff 里右键改动的任意一行，按 <code>git diff -U0</code> 的格式只复制这一处，方便贴给 AI 或写进代码评审。</li>
+</ul>
+
+<h3>改进</h3>
+<ul>
+  <li>一个文件夹最多添加 300 个仓库（以前是 60 个，超出的直接不列出来），超出时会提示；仓库状态每次读几个，先读当前显示的那个。</li>
+</ul>
+
+<hr>
+
+<h3>New</h3>
+<ul>
+  <li><b>Code folds by its structure.</b> An arrow beside the line numbers folds a function, a class or an indented block, in diffs and in files opened on their own; <kbd>⌘-</kbd> / <kbd>⌘=</kbd> fold and unfold the block at the caret, <kbd>⇧⌘-</kbd> / <kbd>⇧⌘=</kbd> all of them.</li>
+  <li><b>Copy This Change.</b> Right-click a changed line of a diff to copy that change alone, as <code>git diff -U0</code> writes it, for a chat with an AI or a review.</li>
+</ul>
+
+<h3>Changed</h3>
+<ul>
+  <li>One folder adds up to 300 repositories (it was 60, and the rest were left out without a word), and says so when it holds more; statuses are read a few at a time, the repository on screen first.</li>
+</ul>
+</body>
+</html>
