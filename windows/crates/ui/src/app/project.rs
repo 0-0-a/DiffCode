@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::change_tree::{self, ChangeRow};
@@ -22,6 +23,34 @@ use crate::core::remote::{self, ConflictBase, RepoOperation};
 use crate::core::watcher::FileWatcher;
 
 pub type ProjectId = u64;
+
+/// At most this many repositories read their status at once (#113): refreshing a folder of hundreds of repositories
+/// started a git for each at the same moment.
+const STATUS_AT_ONCE: usize = 8;
+static STATUS_TURNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// A turn to read a repository's status, waited for while `STATUS_AT_ONCE` others are read; given back when dropped.
+struct StatusTurn;
+
+impl StatusTurn {
+    fn take() -> StatusTurn {
+        let (busy, freed) = &STATUS_TURNS;
+        let mut running = busy.lock().unwrap_or_else(|e| e.into_inner());
+        while *running >= STATUS_AT_ONCE {
+            running = freed.wait(running).unwrap_or_else(|e| e.into_inner());
+        }
+        *running += 1;
+        StatusTurn
+    }
+}
+
+impl Drop for StatusTurn {
+    fn drop(&mut self) {
+        let (busy, freed) = &STATUS_TURNS;
+        *busy.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        freed.notify_one();
+    }
+}
 
 /// What the list column shows. The file tree lives in the sidebar and is always there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -661,6 +690,7 @@ impl Project {
         let staging = self.uses_staging_area;
         self.jobs.spawn(
             move || {
+                let _turn = StatusTurn::take();
                 let directory = known.or_else(|| remote::git_directory(&url));
                 let status = git::status_with(&url, directory.as_deref(), staging);
                 let prepared = directory.as_deref().and_then(remote::prepared_message);
@@ -1390,6 +1420,34 @@ pub fn short_ref_name(r: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many repositories refreshed together read their status a few at a time (#113), and all of them get there.
+    #[test]
+    fn statuses_are_read_a_few_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let now = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..40)
+            .map(|_| {
+                let (now, most, done) = (now.clone(), most.clone(), done.clone());
+                std::thread::spawn(move || {
+                    let _turn = StatusTurn::take();
+                    let running = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(running, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    done.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(done.load(Ordering::SeqCst), 40);
+        assert!(most.load(Ordering::SeqCst) <= STATUS_AT_ONCE);
+    }
 
     fn commit(hash: &str, parents: &[&str], refs: &[&str]) -> Commit {
         Commit {

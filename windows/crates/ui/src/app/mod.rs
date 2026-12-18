@@ -558,7 +558,12 @@ impl App {
             self.awaited_selection = last.clone();
         }
         self.selected = self.projects.iter().find(|p| Some(&p.url) == last.as_ref()).or(self.projects.first()).map(|p| p.id);
-        for p in &mut self.projects {
+        // The project on screen first: the others wait their turns to read their status (#113).
+        let selected = self.selected;
+        for p in self.projects.iter_mut().filter(|p| Some(p.id) == selected) {
+            p.refresh();
+        }
+        for p in self.projects.iter_mut().filter(|p| Some(p.id) != selected) {
             p.refresh();
         }
         self.sync_viewer();
@@ -886,9 +891,11 @@ impl App {
                 let mut rejected = 0;
                 let mut refusal = None;
                 let mut groups = Vec::new();
+                let mut cut = false;
                 for directory in folders {
                     // The repository chosen, or those in a plain folder, and the repositories inside them.
-                    let found = git::repositories_for(&directory, depth);
+                    let (found, more) = git::discover(&directory, depth);
+                    cut |= more;
                     if found.is_empty() {
                         rejected += 1;
                         if refusal.is_none() {
@@ -917,9 +924,9 @@ impl App {
                     }
                     Some((file, place))
                 });
-                (roots, rejected, refusal, groups, file)
+                (roots, rejected, refusal, groups, file, cut)
             },
-            |app: &mut App, (roots, rejected, refusal, groups, file): (Vec<PathBuf>, usize, Option<git::Refusal>, Vec<PathBuf>, Option<DroppedFile>)| {
+            |app: &mut App, (roots, rejected, refusal, groups, file, cut): AddedProjects| {
                 // In the main window: a window of one folder is that group already.
                 if app.single.is_none() {
                     for folder in groups {
@@ -970,6 +977,13 @@ impl App {
                             app.show_toast(l("No Git repository found there", "这里没有找到 Git 仓库"));
                         }
                     }
+                }
+                if cut {
+                    let most = git::DISCOVERY_LIMIT;
+                    app.show_toast(lf!(
+                        "Only the first {most} repositories were added · one folder adds at most {most}",
+                        "只添加了前 {most} 个仓库 · 一个文件夹最多添加 {most} 个"
+                    ));
                 }
                 app.persist_projects();
             },
@@ -2780,6 +2794,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// A file dropped on the window, and where it is: the repository and its path there, or None outside any.
 type DroppedFile = (PathBuf, Option<(PathBuf, String)>);
+
+/// What adding folders found: the repositories, how many folders had none, git's reason for one, the plain folders
+/// that become groups, the file dropped, and whether a folder held more repositories than one adds.
+type AddedProjects = (Vec<PathBuf>, usize, Option<git::Refusal>, Vec<PathBuf>, Option<DroppedFile>, bool);
 
 /// What is dropped on the window (or handed to it at launch), split: the folders, each added, and the first file,
 /// opened. The other files are left, and what is gone is passed over.

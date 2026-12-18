@@ -232,7 +232,10 @@ final class AppStore {
         // A work tree was selected: it is listed once its repository has been asked for its work trees.
         if let last, !projects.contains(where: { $0.key == last }) { awaitedSelection = last }
         selectedProjectID = (projects.first { $0.key == last } ?? projects.first)?.id
-        projects.forEach { $0.refresh() }
+        // The project on screen first: the others wait their turns to read their status (#113).
+        let selected = selectedProjectID
+        projects.filter { $0.id == selected }.forEach { $0.refresh() }
+        projects.filter { $0.id != selected }.forEach { $0.refresh() }
         syncViewer()
     }
 
@@ -423,6 +426,8 @@ final class AppStore {
             var refusal: Git.Refusal?
             // The first file dropped (rather than a folder), and the repository it is in: it opens once all are in.
             var file: (url: URL, root: URL?)?
+            // A folder held more repositories than one adds (#113).
+            var cut = false
             for url in urls {
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
@@ -430,7 +435,9 @@ final class AppStore {
                 let roots: [URL]
                 if isDirectory.boolValue {
                     // The repository chosen, or those in a plain folder, and the repositories inside them.
-                    roots = await Git.repositories(for: directory, depth: self.settings.scanDepth)
+                    let found = await Git.discover(for: directory, depth: self.settings.scanDepth)
+                    roots = found.repositories
+                    cut = cut || found.cut
                 } else {
                     // A file: the repository it is in, never the ones beside it; in none, it shows on its own. In
                     // one git will not open (another user's), git's reason, as for a folder.
@@ -492,6 +499,11 @@ final class AppStore {
                 } else {
                     self.showToast(L("No Git repository found there", "这里没有找到 Git 仓库"))
                 }
+            }
+            if cut {
+                let most = Git.discoveryLimit
+                self.showToast(L("Only the first \(most) repositories were added · one folder adds at most \(most)",
+                                 "只添加了前 \(most) 个仓库 · 一个文件夹最多添加 \(most) 个"))
             }
             self.persistProjects()
         }

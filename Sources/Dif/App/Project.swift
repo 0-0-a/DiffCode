@@ -95,6 +95,30 @@ struct CompareCounts: Equatable {
     var older: Int
 }
 
+/// At most `most` repositories read their status at once (#113): refreshing a folder of hundreds of repositories
+/// started a git for each at the same moment. The others wait their turns, first come first served.
+actor StatusTurns {
+    static let shared = StatusTurns(most: 8)
+    private let most: Int
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(most: Int) { self.most = most }
+
+    func take() async {
+        if running < most {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /// The turn passes to the next one waiting, if any.
+    func giveBack() {
+        if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() }
+    }
+}
+
 /// A repository in the sidebar, with its live status and per-project UI state.
 @MainActor
 @Observable
@@ -503,7 +527,15 @@ final class Project: Identifiable {
             guard let self else { return }
             do {
                 if self.gitDirectory == nil { self.gitDirectory = await Git.gitDirectory(in: self.url) }
-                let fresh = try await Git.status(in: self.url, gitDirectory: self.gitDirectory, staging: self.usesStagingArea)
+                await StatusTurns.shared.take()
+                let fresh: RepoStatus
+                do {
+                    fresh = try await Git.status(in: self.url, gitDirectory: self.gitDirectory, staging: self.usesStagingArea)
+                } catch {
+                    await StatusTurns.shared.giveBack()
+                    throw error
+                }
+                await StatusTurns.shared.giveBack()
                 // A merge that stopped for conflicts has its commit message ready; it goes in the box, as in the IDE.
                 if fresh.operation == .merge, self.status.operation != .merge,
                    self.commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

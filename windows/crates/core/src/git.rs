@@ -629,8 +629,8 @@ pub fn parse_worktrees(text: &str, path: impl Fn(&str) -> PathBuf) -> Vec<Worktr
     list
 }
 
-/// The most repositories one chosen folder adds.
-pub const DISCOVERY_LIMIT: usize = 60;
+/// The most repositories one chosen folder adds: a folder of a hundred services and their work trees fits (#113).
+pub const DISCOVERY_LIMIT: usize = 300;
 
 /// The repository a folder the user chose stands for: the one it is in. Not a folder inside one that holds
 /// repositories of its own (#111), as a folder in a home kept in git holds a workspace: that one stands for those, as
@@ -648,13 +648,26 @@ pub fn chosen_repository(directory: &Path, max_depth: usize) -> Option<PathBuf> 
 /// plain folder (`max_depth` levels down), each followed by the independent repositories inside it (a workspace that
 /// is a repository itself, with others in it).
 pub fn repositories_for(directory: &Path, max_depth: usize) -> Vec<PathBuf> {
-    fn add(repository: PathBuf, found: &mut Vec<PathBuf>) {
-        if found.len() >= DISCOVERY_LIMIT || found.contains(&repository) {
+    discover(directory, max_depth).0
+}
+
+/// `repositories_for`, and whether the folder holds more than `DISCOVERY_LIMIT`, so some were left out.
+pub fn discover(directory: &Path, max_depth: usize) -> (Vec<PathBuf>, bool) {
+    discover_up_to(directory, max_depth, DISCOVERY_LIMIT)
+}
+
+fn discover_up_to(directory: &Path, max_depth: usize, most: usize) -> (Vec<PathBuf>, bool) {
+    fn add(repository: PathBuf, found: &mut Vec<PathBuf>, cut: &mut bool, most: usize) {
+        if found.contains(&repository) {
+            return;
+        }
+        if found.len() >= most {
+            *cut = true;
             return;
         }
         found.push(repository.clone());
         for inner in repositories_inside(&repository) {
-            add(inner, found);
+            add(inner, found, cut, most);
         }
     }
     if let Some(at) = ssh::location(directory) {
@@ -662,24 +675,25 @@ pub fn repositories_for(directory: &Path, max_depth: usize) -> Vec<PathBuf> {
         // workspace usually is — the repositories inside it, found by asking the shell there rather than by reading a
         // disk this computer does not have.
         return match repository_root(directory) {
-            Some(root) => vec![root],
-            None => ssh::nested_repositories(&at, max_depth),
+            Some(root) => (vec![root], false),
+            None => (ssh::nested_repositories(&at, max_depth), false),
         };
     }
     let mut found = Vec::new();
+    let mut cut = false;
     match chosen_repository(directory, max_depth) {
-        Some(root) => add(root, &mut found),
+        Some(root) => add(root, &mut found, &mut cut, most),
         None => {
             // A folder inside a repository (#111): the linked work trees in it belong to that one.
             let inside = repository_root(directory).is_some();
             for repository in nested_repositories(directory, max_depth) {
                 if !inside || is_independent_repository(&repository) {
-                    add(repository, &mut found);
+                    add(repository, &mut found, &mut cut, most);
                 }
             }
         }
     }
-    found
+    (found, cut)
 }
 
 /// The independent repositories in a repository's work tree, by what git says of its folders: one git does not
@@ -785,7 +799,8 @@ pub fn nested_repositories(path: &Path, max_depth: usize) -> Vec<PathBuf> {
             } else {
                 scan(&entry, depth + 1, max_depth, found);
             }
-            if found.len() >= DISCOVERY_LIMIT {
+            // One past the most a folder adds, so `discover` can tell some were left out.
+            if found.len() > DISCOVERY_LIMIT {
                 return;
             }
         }
@@ -1839,6 +1854,28 @@ worktree /w/gone\nHEAD 4d15\ndetached\nprunable gitdir file points to non-existe
     }
 
     /// Issue #111: a folder inside a repository, not its top, that holds repositories of its own stands for those, as
+    /// A folder with more repositories than one adds (#113): the first ones, in name order, and word that some were
+    /// left out; none is said to be when they all fit.
+    #[test]
+    fn a_folder_with_more_repositories_than_one_adds_says_so() {
+        if !is_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        for name in ["svc-1", "svc-2", "svc-3", "svc-4", "svc-10"] {
+            let at = base.join(name);
+            std::fs::create_dir_all(&at).unwrap();
+            cmd(&at, ["init", "-q", "-b", "main"]).run().unwrap();
+        }
+        let names = |list: &[PathBuf]| list.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let (some, cut) = discover_up_to(&base, 2, 3);
+        assert_eq!((names(&some), cut), (vec!["svc-1".to_string(), "svc-2".into(), "svc-3".into()], true));
+        let (all, cut) = discover_up_to(&base, 2, 5);
+        assert_eq!((all.len(), cut), (5, false));
+        assert_eq!(discover(&base, 2), (all, false));
+    }
+
     /// a plain folder does; one that holds none, and the repository's top, stand for the repository.
     #[test]
     fn a_folder_inside_a_repository_stands_for_the_repositories_it_holds() {

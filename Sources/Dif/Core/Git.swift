@@ -443,8 +443,8 @@ enum Git {
         return list
     }
 
-    /// The most repositories one chosen folder adds.
-    static let discoveryLimit = 60
+    /// The most repositories one chosen folder adds: a folder of a hundred services and their work trees fits (#113).
+    static let discoveryLimit = 300
 
     /// The repository a folder the user chose stands for: the one it is in. Not a folder inside one that holds
     /// repositories of its own (#111), as a workspace in a home folder kept in git does: that one stands for those, as a
@@ -459,16 +459,25 @@ enum Git {
     /// (`depth` levels down, D#101), each followed by the independent repositories inside it (a workspace that is a
     /// repository itself, with others in it).
     static func repositories(for directory: URL, depth: Int = Settings.defaultScanDepth) async -> [URL] {
+        await discover(for: directory, depth: depth).repositories
+    }
+
+    /// `repositories(for:)`, and whether the folder holds more than `most`, so some were left out.
+    static func discover(for directory: URL, depth: Int = Settings.defaultScanDepth,
+                         most: Int = discoveryLimit) async -> (repositories: [URL], cut: Bool) {
         // On another computer (#13): the repository named, or the repositories in a plain folder, found by one command
         // there; nothing is looked for inside a repository, which would cost a round trip per folder.
         if directory.isSSH {
-            if let root = await repositoryRoot(for: directory) { return [root] }
-            return await SSH.nestedRepositories(in: directory, maxDepth: depth)
+            if let root = await repositoryRoot(for: directory) { return ([root], false) }
+            return (await SSH.nestedRepositories(in: directory, maxDepth: depth), false)
         }
         var found: [URL] = []
         var seen = Set<String>()
+        var cut = false
         func add(_ repository: URL) async {
-            guard found.count < discoveryLimit, seen.insert(repository.standardizedFileURL.path).inserted else { return }
+            guard !seen.contains(repository.standardizedFileURL.path) else { return }
+            guard found.count < most else { cut = true; return }
+            seen.insert(repository.standardizedFileURL.path)
             found.append(repository)
             for inner in await repositories(inside: repository) { await add(inner) }
         }
@@ -481,7 +490,7 @@ enum Git {
                 await add(repository)
             }
         }
-        return found
+        return (found, cut)
     }
 
     /// The independent repositories in a repository's work tree, by what git says of its folders: one git does
@@ -549,7 +558,8 @@ enum Git {
                 } else {
                     scan(entry, depth: depth + 1)
                 }
-                if found.count >= discoveryLimit { return }
+                // One past the most a folder adds, so `discover` can tell some were left out.
+                if found.count > discoveryLimit { return }
             }
         }
         scan(url, depth: 1)

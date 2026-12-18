@@ -114,6 +114,51 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(names(found), expected)
     }
 
+    /// #113: a folder with more repositories than one adds gives the first ones, in name order, and says some were
+    /// left out; none is said to be when they all fit.
+    func testAFolderWithMoreRepositoriesThanOneAddsSaysSo() async throws {
+        let services = base.appendingPathComponent("services")
+        for name in ["svc-1", "svc-2", "svc-3", "svc-4", "svc-10"] {
+            let url = services.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try git(url, "init", "-q", "-b", "main")
+        }
+        let some = await Git.discover(for: services, most: 3)
+        XCTAssertEqual(some.repositories.map(\.lastPathComponent), ["svc-1", "svc-2", "svc-3"])
+        XCTAssertTrue(some.cut)
+        let all = await Git.discover(for: services, most: 5)
+        XCTAssertEqual(all.repositories.count, 5)
+        XCTAssertFalse(all.cut)
+        let usual = await Git.discover(for: services)
+        XCTAssertEqual(usual.repositories, all.repositories)
+        XCTAssertFalse(usual.cut)
+    }
+
+    /// #113: many repositories refreshed together read their status a few at a time, and all get there.
+    func testStatusesAreReadAFewAtATime() async {
+        let turns = StatusTurns(most: 3)
+        actor Count {
+            var now = 0, most = 0, done = 0
+            func enter() { now += 1; most = max(most, now) }
+            func leave() { now -= 1; done += 1 }
+        }
+        let count = Count()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<20 {
+                group.addTask {
+                    await turns.take()
+                    await count.enter()
+                    try? await Task.sleep(nanoseconds: 2_000_000)
+                    await count.leave()
+                    await turns.giveBack()
+                }
+            }
+        }
+        let (most, done) = (await count.most, await count.done)
+        XCTAssertEqual(done, 20)
+        XCTAssertLessThanOrEqual(most, 3)
+    }
+
     /// D#101: how far down a plain folder is searched is a setting, two levels unless changed.
     func testAPlainFolderIsSearchedAsDeepAsSet() async throws {
         for path in ["projects/a/one", "projects/b/c/two", "projects/d/e/f/g/three"] {
