@@ -80,6 +80,8 @@ pub struct DialogAnswer {
     pub option: bool,
     /// What was typed on the second line, for a dialog that asks for two.
     pub second_text: String,
+    /// What was typed on the lines after the second (#116).
+    pub more_texts: Vec<String>,
 }
 
 pub type AnswerCallback = Box<dyn FnOnce(&mut App, DialogAnswer)>;
@@ -115,6 +117,8 @@ pub struct DialogRequest {
     pub on_answer: Option<AnswerCallback>,
     /// A second line under the first (a remote's address under its name), answered in `DialogAnswer::second_text`.
     pub second_input: Option<DialogInput>,
+    /// Lines after the second (Git Flow's prefixes, #116), answered in `DialogAnswer::more_texts`.
+    pub more_inputs: Vec<DialogInput>,
     pub on_item_action: Option<ItemActionCallback>,
     /// Wider than usual (points), for long lines (addresses).
     pub width: Option<f32>,
@@ -144,6 +148,7 @@ impl DialogRequest {
             option: None,
             on_answer: None,
             second_input: None,
+            more_inputs: Vec::new(),
             on_item_action: None,
             width: None,
             tag: None,
@@ -207,6 +212,23 @@ impl DialogRequest {
         self
     }
 
+    /// One more labelled line after the others, given as (label, placeholder, text).
+    pub fn with_more_input(mut self, (label, placeholder, text): (&str, &str, &str), problem: impl Fn(&str) -> Option<String> + 'static) -> Self {
+        let mut field = TextField::with_text(text);
+        field.select_all();
+        self.more_inputs.push(DialogInput::new(placeholder.to_string(), field, Some(label.to_string()), Box::new(problem)));
+        self
+    }
+
+    /// The input at `index` in the order they are shown: the first, the second, then the others.
+    pub fn input_at(&mut self, index: usize) -> Option<&mut DialogInput> {
+        match index {
+            0 => self.input.as_mut(),
+            1 => self.second_input.as_mut(),
+            n => self.more_inputs.get_mut(n - 2),
+        }
+    }
+
     /// The second line follows the first until typed in (#104), and has a Choose… button for the folder it goes in.
     pub fn second_follows(mut self, follows: impl Fn(&str) -> String + 'static, pick_parent: impl Into<String>) -> Self {
         if let Some(input) = self.second_input.as_mut() {
@@ -255,6 +277,7 @@ impl App {
         let Some(request) = self.dialog.as_ref() else { return };
         let mut typed = String::new();
         let mut typed_second = String::new();
+        let mut typed_more = Vec::new();
         if confirmed {
             if let Some(input) = &request.input {
                 typed = input.field.text.trim().to_string();
@@ -268,6 +291,13 @@ impl App {
                     return;
                 }
             }
+            for input in &request.more_inputs {
+                let typed = input.field.text.trim().to_string();
+                if (input.problem)(&typed).is_some() {
+                    return;
+                }
+                typed_more.push(typed);
+            }
         }
         let request = self.dialog.take().expect("dialog");
         self.dismiss_popup(true);
@@ -279,7 +309,7 @@ impl App {
         }
         if let Some(answer) = request.on_answer {
             let option = request.option.as_ref().is_some_and(|o| o.is_on);
-            answer(self, DialogAnswer { text: typed, choice: request.choice, option, second_text: typed_second });
+            answer(self, DialogAnswer { text: typed, choice: request.choice, option, second_text: typed_second, more_texts: typed_more });
         } else if let Some(confirm) = request.on_confirm {
             confirm(self);
         }

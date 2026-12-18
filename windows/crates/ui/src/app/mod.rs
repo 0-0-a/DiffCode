@@ -15,6 +15,7 @@ pub mod dialog;
 pub mod editor_actions;
 pub mod edits;
 pub mod file_tree;
+pub mod git_flow;
 pub mod git_graph;
 pub mod group_changes;
 pub mod history_actions;

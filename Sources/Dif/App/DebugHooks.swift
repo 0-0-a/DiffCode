@@ -1541,6 +1541,21 @@ enum DebugHooks {
         case "assumekey":
             CodeCanvasView.assumeKeyWindow = true
             store.viewer.container?.canvas.needsDisplay = true
+        case "command":
+            // "command:git.flow.init": runs a command as its menu item would.
+            store.commands.first { $0.id == argument }?.action()
+        case "submenu":
+            // "submenu:Git Flow": the items of a menu bar submenu, as validation leaves them.
+            for top in NSApp.mainMenu?.items ?? [] {
+                for holder in top.submenu?.items ?? [] where holder.title == argument {
+                    guard let menu = holder.submenu else { continue }
+                    menu.update()
+                    let items = menu.items.map { $0.isSeparatorItem ? "—" : $0.title + ($0.isEnabled ? "" : " (off)") }
+                    FileHandle.standardError.write(Data("submenu \(top.title) › \(argument): \(items)\n".utf8))
+                }
+            }
+        case "toaststate":
+            FileHandle.standardError.write(Data("toast: \(store.toast ?? "-") action=\(store.toastAction?.title ?? "-")\n".utf8))
         case "menustate":
             // "menustate:Redo": the menu item with that title (in either language), as validation leaves it.
             for top in NSApp.mainMenu?.items ?? [] {

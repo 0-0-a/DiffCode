@@ -24,6 +24,28 @@ fn second_input_id() -> Id {
     Id::new("dialog-input-2")
 }
 
+/// The field of the dialog's input at `index`: the first, the second, then the ones after (#116).
+fn field_id(index: usize) -> Id {
+    match index {
+        0 => input_id(),
+        1 => second_input_id(),
+        n => Id::new("dialog-input-more").with(n),
+    }
+}
+
+/// The indexes of the inputs the dialog has, in the order they are shown.
+fn field_indexes(d: &crate::app::dialog::DialogRequest) -> Vec<usize> {
+    let mut out = Vec::new();
+    if d.input.is_some() {
+        out.push(0);
+    }
+    if d.second_input.is_some() {
+        out.push(1);
+    }
+    out.extend((0..d.more_inputs.len()).map(|i| i + 2));
+    out
+}
+
 /// Items past this many scroll.
 const UNSCROLLED_ITEMS: usize = 10;
 
@@ -44,8 +66,9 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
             ui.focus(if has_input { input_id() } else { crate::app::ids::dialog() });
         }
 
-        // Keys: the field keeps Enter and Esc for itself while it has the keyboard; Tab goes between two fields.
-        let field_focused = ui.has_focus(input_id()) || ui.has_focus(second_input_id());
+        // Keys: the field keeps Enter and Esc for itself while it has the keyboard; Tab goes between the fields.
+        let fields = app.dialog.as_ref().map(field_indexes).unwrap_or_default();
+        let field_focused = fields.iter().any(|&i| ui.has_focus(field_id(i)));
         let mut answer = None;
         let mut tab_to = None;
         let mut copy = None;
@@ -59,9 +82,11 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
                 }
                 Key::Enter if mods.none() && !field_focused => answer = Some(true),
                 Key::Escape if mods.none() && !field_focused => answer = Some(false),
-                Key::Tab if !mods.ctrl && !mods.alt && d.second_input.is_some() => {
+                Key::Tab if !mods.ctrl && !mods.alt && fields.len() > 1 => {
                     ui.consume();
-                    tab_to = Some(if ui.has_focus(input_id()) { second_input_id() } else { input_id() });
+                    let at = fields.iter().position(|&i| ui.has_focus(field_id(i))).unwrap_or(fields.len() - 1);
+                    let next = if mods.shift { (at + fields.len() - 1) % fields.len() } else { (at + 1) % fields.len() };
+                    tab_to = Some(field_id(fields[next]));
                 }
                 Key::Down | Key::Up if mods.none() && !d.choices.is_empty() => {
                     let step = if key == Key::Down { 1 } else { -1 };
@@ -133,7 +158,9 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
         let problem_h = t.s(15.0);
         let label_h = t.s(18.0);
         let block_h = |i: &crate::app::dialog::DialogInput| if i.label.is_some() { label_h } else { 0.0 } + field_h + t.s(5.0) + problem_h;
-        let input_h = d.input.as_ref().map_or(0.0, |i| t.s(14.0) + block_h(i)) + d.second_input.as_ref().map_or(0.0, |i| t.s(4.0) + block_h(i));
+        let input_h = d.input.as_ref().map_or(0.0, |i| t.s(14.0) + block_h(i))
+            + d.second_input.as_ref().map_or(0.0, |i| t.s(4.0) + block_h(i))
+            + d.more_inputs.iter().map(|i| t.s(4.0) + block_h(i)).sum::<f32>();
         let option_h = if d.option.is_some() { (if d.input.is_none() { t.s(14.0) } else { t.s(2.0) }) + t.s(20.0) } else { 0.0 };
 
         let output = d.output.as_ref().filter(|o| !o.is_empty()).map(|o| {
@@ -151,7 +178,7 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
         let rect = Rect::new((bounds.w - w) / 2.0, ((bounds.h - h) / 2.0).max(24.0), w, h).snapped(ui.painter.scale());
         components::popup_panel(ui, rect, t.s(14.0));
         let panel = ui.block(crate::app::ids::dialog(), rect);
-        if panel.pressed && !ui.has_focus(input_id()) && !ui.has_focus(second_input_id()) {
+        if panel.pressed && !fields.iter().any(|&i| ui.has_focus(field_id(i))) {
             ui.focus(crate::app::ids::dialog());
         }
 
@@ -333,8 +360,9 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
         let mut blocked = false;
         let mut submitted_from = None;
         let mut pick_parent = None;
-        for (which, id, top) in [(0, input_id(), t.s(14.0)), (1, second_input_id(), t.s(4.0))] {
-            let Some(input) = app.dialog.as_mut().and_then(|d| if which == 0 { d.input.as_mut() } else { d.second_input.as_mut() }) else { continue };
+        for &which in &fields {
+            let (id, top) = (field_id(which), if which == 0 { t.s(14.0) } else { t.s(4.0) });
+            let Some(input) = app.dialog.as_mut().and_then(|d| d.input_at(which)) else { continue };
             y += top;
             if let Some(label) = &input.label {
                 ui.label_with(Rect::new(x, y, inner_w, label_h - t.s(4.0)), label, t.font_w(11.5, Weight::Medium), t.text2, Align::Left, Overflow::Ellipsis);
@@ -388,7 +416,7 @@ pub fn dialog(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn
             app.requests.push(PlatformRequest::PickFolder {
                 title,
                 then: Box::new(move |app, folder| {
-                    let input = app.dialog.as_mut().and_then(|d| if which == 0 { d.input.as_mut() } else { d.second_input.as_mut() });
+                    let input = app.dialog.as_mut().and_then(|d| d.input_at(which));
                     if let Some(input) = input {
                         let current = input.field.text.trim().to_string();
                         let leaf = std::path::Path::new(&current).file_name().map(|n| n.to_os_string());

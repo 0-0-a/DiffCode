@@ -5,9 +5,11 @@
 use crate::layout::Preset;
 use std::time::{Duration, Instant};
 
+use super::git_flow::{finish_title, start_title};
 use super::project::ProjectTab;
 use super::search::QuickOpenMode;
 use super::{ids, App, Popup};
+use crate::core::git_flow::Kind;
 use crate::core::lang::l;
 use crate::icons::Icon;
 use crate::input::{Event, Key, Modifiers};
@@ -132,6 +134,11 @@ pub fn key_name(key: Key) -> String {
         Key::Char(c) => c.to_ascii_uppercase().to_string(),
         Key::F(n) => format!("F{n}"),
     }
+}
+
+/// "Git Flow: Start Feature…", as Find Action and the keymap list it (#116).
+fn flow_title(title: String) -> String {
+    format!("Git Flow{}{title}", l(": ", "："))
 }
 
 pub struct Command {
@@ -382,6 +389,14 @@ pub fn default_commands(app: &App) -> Vec<Command> {
         Command::new("git.remotes", l("Manage Remotes…", "管理远程仓库…"), Icon::Globe, Git, |a| a.manage_remotes()),
         Command::new("git.newBranch", l("New Branch…", "新建分支…"), Icon::Branch, Git, |a| a.new_branch()),
         Command::new("git.renameBranch", l("Rename Current Branch…", "重命名当前分支…"), Icon::Edit, Git, |a| a.rename_current_branch()),
+        // Git Flow (#116): no menu bar here, so Find Action and the keymap list them under one prefix.
+        Command::new("git.flow.init", flow_title(l("Initialize…", "初始化…")), Icon::BranchFork, Git, |a| a.init_git_flow()).sep(),
+        Command::new("git.flow.start.feature", flow_title(start_title(Kind::Feature)), Icon::BranchFork, Git, |a| a.start_flow(Kind::Feature)),
+        Command::new("git.flow.finish.feature", flow_title(finish_title(Kind::Feature)), Icon::Merge, Git, |a| a.finish_flow(Kind::Feature)),
+        Command::new("git.flow.start.release", flow_title(start_title(Kind::Release)), Icon::BranchFork, Git, |a| a.start_flow(Kind::Release)),
+        Command::new("git.flow.finish.release", flow_title(finish_title(Kind::Release)), Icon::Merge, Git, |a| a.finish_flow(Kind::Release)),
+        Command::new("git.flow.start.hotfix", flow_title(start_title(Kind::Hotfix)), Icon::BranchFork, Git, |a| a.start_flow(Kind::Hotfix)),
+        Command::new("git.flow.finish.hotfix", flow_title(finish_title(Kind::Hotfix)), Icon::Merge, Git, |a| a.finish_flow(Kind::Hotfix)),
         Command::new("git.stash", l("Stash Changes…", "Stash 改动…"), Icon::Archive, Git, |a| a.stash_changes()).sep(),
         Command::new("git.stashes", l("Stashes…", "Stash 列表…"), Icon::Archive, Git, |a| a.show_stashes()),
         Command::new("git.continue", l("Continue Merge / Rebase", "继续合并 / 变基"), Icon::ArrowRight, Git, |a| a.continue_operation()).sep(),

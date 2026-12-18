@@ -640,22 +640,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func menu(for group: AppCommand.Group, _ commands: [AppCommand]) -> NSMenu {
         let menu = NSMenu()
+        // Submenus (Git ▸ Git Flow, #116), made where their first command comes.
+        var submenus: [String: NSMenu] = [:]
         for command in commands where command.group == group {
-            if command.separatorBefore { menu.addItem(.separator()) }
+            var target = menu
+            if let name = command.submenu {
+                if let existing = submenus[name] {
+                    target = existing
+                    if command.separatorBefore { target.addItem(.separator()) }
+                } else {
+                    if command.separatorBefore { menu.addItem(.separator()) }
+                    let submenu = NSMenu(title: name)
+                    let holder = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+                    holder.submenu = submenu
+                    menu.addItem(holder)
+                    submenus[name] = submenu
+                    target = submenu
+                }
+            } else if command.separatorBefore {
+                menu.addItem(.separator())
+            }
             var key = command.key
             var modifiers = command.modifiers
             if modifiers.contains(.shift), let replacement = Self.shifted[key] {
                 key = replacement
                 modifiers.remove(.shift)
             }
-            let title = command.shortcutLabel.map { "\(command.title)    \($0)" } ?? command.title
+            let shown = command.menuTitle ?? command.title
+            let title = command.shortcutLabel.map { "\(shown)    \($0)" } ?? shown
             // The command of the window in front, whichever window that is when it runs.
             let id = command.id
             let item = ClosureMenuItem(title, key: key, modifiers: modifiers) { [weak self] in self?.command(id)?.action() }
             if command.isEnabled != nil {
                 item.enabledWhen = { [weak self] in self?.command(id)?.isEnabled?() ?? false }
             }
-            menu.addItem(item)
+            target.addItem(item)
         }
         return menu
     }

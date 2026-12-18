@@ -44,6 +44,9 @@ struct AppCommand: Identifiable {
     /// Shown instead of the derived label, for shortcuts that are not menu key equivalents (double Shift).
     var shortcutLabel: String?
     var separatorBefore = false
+    /// The submenu of its group's menu it goes in ("Git Flow"), under `menuTitle` there.
+    var submenu: String?
+    var menuTitle: String?
     /// Whether the command can run now; its key goes on to the view with the keyboard while it cannot.
     var isEnabled: (() -> Bool)?
     let action: () -> Void
@@ -340,6 +343,22 @@ extension AppStore {
             AppCommand(id: "git.renameBranch", title: L("Rename Current Branch…", "重命名当前分支…"), symbol: "pencil", group: .git) { [weak self] in
                 self?.renameCurrentBranch()
             },
+            // Git Flow (#116): a submenu of the Git menu; "Git Flow: …" in Find Action.
+            AppCommand(id: "git.flow.init", title: L("Git Flow: Initialize…", "Git Flow：初始化…"), symbol: "arrow.triangle.branch",
+                       group: .git, separatorBefore: true, submenu: "Git Flow", menuTitle: L("Initialize Git Flow…", "初始化 Git Flow…"),
+                       isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in self?.initGitFlow() },
+        ] + GitFlow.Kind.allCases.flatMap { kind -> [AppCommand] in
+            [AppCommand(id: "git.flow.start." + kind.rawValue, title: "Git Flow" + L(": ", "：") + Self.flowStartTitle(kind),
+                        symbol: "arrow.triangle.branch", group: .git, separatorBefore: true, submenu: "Git Flow",
+                        menuTitle: Self.flowStartTitle(kind), isEnabled: { [weak self] in self?.currentProject != nil }) { [weak self] in
+                 self?.startFlow(kind)
+             },
+             AppCommand(id: "git.flow.finish." + kind.rawValue, title: "Git Flow" + L(": ", "：") + Self.flowFinishTitle(kind),
+                        symbol: "arrow.triangle.merge", group: .git, submenu: "Git Flow", menuTitle: Self.flowFinishTitle(kind),
+                        isEnabled: { [weak self] in self?.canFinishFlow(kind) ?? false }) { [weak self] in
+                 self?.finishFlow(kind)
+             }]
+        } + [
             AppCommand(id: "git.stash", title: L("Stash Changes…", "Stash 改动…"), symbol: "tray.and.arrow.down", group: .git,
                        separatorBefore: true) { [weak self] in self?.stashChanges() },
             AppCommand(id: "git.stashes", title: L("Stashes…", "Stash 列表…"), symbol: "tray.full", group: .git) { [weak self] in

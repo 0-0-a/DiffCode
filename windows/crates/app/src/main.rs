@@ -922,6 +922,13 @@ fn render_app(args: &[String], out: &str, dark: bool) {
             app.ask(request);
         }
         // A failure with the program's own words, as a commit stopped by a hook shows it (#45).
+        // Any command, as Find Action runs it: `command:git.flow.init` (#116).
+        Some(show) if show.starts_with("command:") => {
+            let id = &show["command:".len()..];
+            if let Some(command) = diffcode_ui::app::commands::commands(&app).into_iter().find(|c| c.id == id) {
+                (command.action)(&mut app);
+            }
+        }
         Some("failure") => {
             let output = "> lint-staged\nError: Cannot find module 'lint-staged'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v22.18.0\nhusky - pre-commit script failed (code 1)";
             app.show_failure("Commit failed", &output, None);

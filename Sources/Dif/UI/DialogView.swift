@@ -8,11 +8,13 @@ struct DialogView: View {
     @State private var focus = ListFocus()
     @State private var text = ""
     @State private var secondText = ""
+    /// The lines after the second (#116).
+    @State private var moreTexts: [String] = []
     /// The second line was typed in or picked: it no longer follows the first.
     @State private var secondEdited = false
     @FocusState private var focusedField: Field?
 
-    private enum Field { case first, second }
+    private enum Field: Hashable { case first, second, more(Int) }
 
     private var tint: Color {
         switch request.style {
@@ -124,6 +126,16 @@ struct DialogView: View {
                     }
             }
 
+            ForEach(Array(request.moreInputs.enumerated()), id: \.offset) { index, input in
+                field(input, text: Binding(get: { moreTexts.indices.contains(index) ? moreTexts[index] : input.text },
+                                           set: { value in
+                                               if moreTexts.count != request.moreInputs.count { moreTexts = request.moreInputs.map(\.text) }
+                                               moreTexts[index] = value
+                                           }), as: .more(index))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+            }
+
             if let option = request.option {
                 Toggle(isOn: Binding(get: { option.isOn }, set: { _ in store.toggleDialogOption() })) {
                     Text(option.title)
@@ -161,10 +173,11 @@ struct DialogView: View {
                 }
                 let blocked = (request.input.map { $0.problem(text.trimmingCharacters(in: .whitespaces)) != nil } ?? false)
                     || (request.secondInput.map { $0.problem(secondText.trimmingCharacters(in: .whitespaces)) != nil } ?? false)
+                    || request.moreInputs.indices.contains { request.moreInputs[$0].problem(answeredMore[$0].trimmingCharacters(in: .whitespaces)) != nil }
                 let destructive = request.style == .destructive
                     || (request.choices.indices.contains(request.choice) && request.choices[request.choice].destructive)
                 DialogButton(title: request.confirmTitle, keys: "↩", style: destructive ? .destructive : .primary) {
-                    store.answerDialog(confirmed: true, text: text, secondText: secondText)
+                    store.answerDialog(confirmed: true, text: text, secondText: secondText, moreTexts: answeredMore)
                 }
                 .disabled(blocked)
                 .opacity(blocked ? 0.45 : 1)
@@ -177,7 +190,7 @@ struct DialogView: View {
             KeyCatcher(focus: focus, focusToken: store.dialogFocusToken, name: "dialog", onKey: { event in
                 switch event.keyCode {
                 case 36, 76:
-                    store.answerDialog(confirmed: true, text: text, secondText: secondText)
+                    store.answerDialog(confirmed: true, text: text, secondText: secondText, moreTexts: answeredMore)
                     return true
                 case 125, 126:
                     guard !request.choices.isEmpty else { return false }
@@ -194,6 +207,11 @@ struct DialogView: View {
 extension DialogView {
     /// Items past this many scroll.
     static let unscrolledItems = 10
+
+    /// The lines after the second as typed, or as given while untouched.
+    private var answeredMore: [String] {
+        moreTexts.count == request.moreInputs.count ? moreTexts : request.moreInputs.map(\.text)
+    }
 
     /// A line to type, with its label over it when the dialog has two, and why it cannot be used yet under it.
     @ViewBuilder
@@ -253,7 +271,7 @@ extension DialogView {
             focusedField = .second
             return
         }
-        store.answerDialog(confirmed: true, text: text, secondText: secondText)
+        store.answerDialog(confirmed: true, text: text, secondText: secondText, moreTexts: answeredMore)
     }
 }
 

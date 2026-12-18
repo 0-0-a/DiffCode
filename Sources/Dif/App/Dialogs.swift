@@ -62,6 +62,8 @@ struct DialogRequest {
     var onSubmit: (String) -> Void = { _ in }
     /// A second line under the first (a remote's address under its name), answered in `Answer.secondText`.
     var secondInput: Input?
+    /// Lines after the second (Git Flow's prefixes, #116), answered in `Answer.moreTexts`.
+    var moreInputs: [Input] = []
     /// Which item's button was clicked, and which of its buttons.
     var onItemAction: (_ item: Int, _ action: Int) -> Void = { _, _ in }
     /// Wider than usual, for long lines (addresses).
@@ -110,6 +112,7 @@ struct DialogRequest {
         var choice: Int
         var option: Bool
         var secondText = ""
+        var moreTexts: [String] = []
     }
 
     /// The first few files as list items, and how many did not fit.
@@ -137,9 +140,11 @@ extension AppStore {
     /// The user's answer. Escape, a click outside and Cancel all come here as `false`.
     /// - Parameter text: what was typed, for a dialog that asks for a line.
     /// - Parameter secondText: what was typed on the second line, for a dialog that asks for two.
-    func answerDialog(confirmed: Bool, text: String? = nil, secondText: String? = nil) {
+    /// - Parameter moreTexts: what was typed on the lines after the second.
+    func answerDialog(confirmed: Bool, text: String? = nil, secondText: String? = nil, moreTexts: [String]? = nil) {
         guard let request = dialog else { return }
         var typed = "", typedSecond = ""
+        var typedMore: [String] = []
         if confirmed, let input = request.input {
             typed = (text ?? input.text).trimmingCharacters(in: .whitespaces)
             guard input.problem(typed) == nil else { return }
@@ -148,11 +153,20 @@ extension AppStore {
             typedSecond = (secondText ?? input.text).trimmingCharacters(in: .whitespaces)
             guard input.problem(typedSecond) == nil else { return }
         }
+        if confirmed {
+            for (index, input) in request.moreInputs.enumerated() {
+                let given = moreTexts.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+                let typed = (given ?? input.text).trimmingCharacters(in: .whitespaces)
+                guard input.problem(typed) == nil else { return }
+                typedMore.append(typed)
+            }
+        }
         dialog = nil
         dismissPopup()
         guard confirmed else { return request.onCancel() }
         if let onAnswer = request.onAnswer {
-            onAnswer(DialogRequest.Answer(text: typed, choice: request.choice, option: request.option?.isOn ?? false, secondText: typedSecond))
+            onAnswer(DialogRequest.Answer(text: typed, choice: request.choice, option: request.option?.isOn ?? false, secondText: typedSecond,
+                                          moreTexts: typedMore))
         } else if request.input != nil {
             request.onSubmit(typed)
         } else {

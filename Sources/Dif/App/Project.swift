@@ -195,6 +195,8 @@ final class Project: Identifiable {
     var amendPushedTo: [String] = []
     /// What was in the message box before Amend filled in the last commit's message, and that message.
     @ObservationIgnored var amendDraft: (before: String, filled: String)?
+    /// The repository's git-flow settings as last read (#116), for the Git Flow menu to know what applies.
+    @ObservationIgnored var gitFlow: GitFlowState?
 
     // Branches and remotes
     /// What is running against the repository's branches or remotes, shown by the branch: "Pushing…".
