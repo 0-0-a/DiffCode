@@ -15,6 +15,61 @@ import AppKit
 private func CGEventSetWindowLocation(_ event: CGEvent, _ location: CGPoint)
 
 /// Holds a one-shot notification observer so its own handler can remove it.
+/// Scroll events sent one after another, and the gaps between the frames drawn while they come.
+@MainActor
+private final class WheelBurst: NSObject {
+    private static var running: WheelBurst?
+    private var link: CADisplayLink?
+    private var frames: [CFTimeInterval] = []
+    private var timer: Timer?
+    private var started = CACurrentMediaTime()
+    private var count = 0
+
+    static func start(window: NSWindow, content: NSView, x: Double, y: Double, count: Int, points: Double) {
+        let burst = WheelBurst()
+        running = burst
+        let link = content.displayLink(target: burst, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        burst.link = link
+        burst.count = count
+        let base = content.convert(NSPoint(x: x, y: content.isFlipped ? y : content.bounds.height - y), to: nil)
+        var sent = 0
+        let timer = Timer(timeInterval: 0.016, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard sent < count else {
+                    burst.timer?.invalidate()
+                    burst.finish()
+                    return
+                }
+                sent += 1
+                // Down for the first half, back up for the second.
+                let amount = sent <= count / 2 ? -points : points
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                       wheel1: Int32(amount), wheel2: 0, wheel3: 0) else { return }
+                if let field = CGEventField(rawValue: 51) { cg.setIntegerValueField(field, value: Int64(window.windowNumber)) }
+                CGEventSetWindowLocation(cg, CGPoint(x: base.x, y: window.frame.height - base.y))
+                if let event = NSEvent(cgEvent: cg) { NSApp.postEvent(event, atStart: false) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        burst.timer = timer
+    }
+
+    @objc private func frame(_ link: CADisplayLink) { frames.append(link.timestamp) }
+
+    private func finish() {
+        link?.invalidate()
+        let gaps = zip(frames.dropFirst(), frames).map { ($0 - $1) * 1000 }.sorted()
+        let mean = gaps.reduce(0, +) / Double(max(1, gaps.count))
+        let long = gaps.filter { $0 > 25 }.count
+        let elapsed = CACurrentMediaTime() - started
+        FileHandle.standardError.write(Data(String(format: "wheelburst events=%d took=%.2fs (%.1fms each) frames=%d mean=%.1fms p95=%.1fms max=%.1fms over25ms=%d\n",
+            count, elapsed, elapsed * 1000 / Double(max(1, count)), frames.count, mean,
+            gaps.isEmpty ? 0 : gaps[Int(Double(gaps.count) * 0.95)], gaps.last ?? 0, long).utf8))
+        Self.running = nil
+    }
+}
+
 private final class MenuObserver: @unchecked Sendable {
     var token: NSObjectProtocol?
 }
@@ -616,6 +671,43 @@ enum DebugHooks {
             let clip = scroll.contentView.bounds
             FileHandle.standardError.write(Data(("scrollat y=\(clip.origin.y) visible=\(clip.height) " +
                 "content=\(scroll.documentView?.frame.height ?? -1) flipped=\(scroll.documentView?.isFlipped ?? false)\n").utf8))
+        case "scrollbench":
+            // "scrollbench:x,y": scrolls the scroll view under x,y (window points from the top-left) down and back up
+            // 8 points at a time, drawing each step, and prints how long the steps took.
+            let xy = argument.split(separator: ",").compactMap { Double($0) }
+            guard xy.count == 2, let window = store.window, let content = window.contentView else { break }
+            let point = NSPoint(x: xy[0], y: content.isFlipped ? xy[1] : content.bounds.height - xy[1])
+            func scrollViews(in view: NSView) -> [NSScrollView] {
+                view.subviews.flatMap { sub -> [NSScrollView] in (sub as? NSScrollView).map { [$0] } ?? [] + scrollViews(in: sub) }
+            }
+            guard let scroll = scrollViews(in: content).last(where: {
+                !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: content).contains(point)
+            }), let document = scroll.documentView else {
+                FileHandle.standardError.write(Data("scrollbench none\n".utf8))
+                break
+            }
+            let room = max(0, document.frame.height - scroll.contentView.bounds.height)
+            let down = stride(from: CGFloat(8), through: room, by: 8).map { $0 }
+            var samples: [Double] = []
+            for y in down + down.reversed() + [0] {
+                let started = CACurrentMediaTime()
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? y : room - y))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                window.displayIfNeeded()
+                CATransaction.flush()
+                samples.append((CACurrentMediaTime() - started) * 1000)
+            }
+            samples.sort()
+            let mean = samples.reduce(0, +) / Double(max(1, samples.count))
+            FileHandle.standardError.write(Data(String(format: "scrollbench steps=%d content=%.0f mean=%.2fms p50=%.2fms p95=%.2fms max=%.2fms\n",
+                samples.count, document.frame.height, mean, samples[samples.count / 2], samples[Int(Double(samples.count) * 0.95)],
+                samples.last ?? 0).utf8))
+        case "wheelburst":
+            // "wheelburst:x,y,<events>,<points>": trackpad-style scroll events at x,y (window points from the top-left)
+            // every 16 ms through the app's queue, and how evenly the window drew meanwhile.
+            let v = argument.split(separator: ",").compactMap { Double($0) }
+            guard v.count == 4, let window = store.window, let content = window.contentView else { break }
+            WheelBurst.start(window: window, content: content, x: v[0], y: v[1], count: Int(v[2]), points: v[3])
         case "hidewindow": store.window?.orderOut(nil)
         case "showwindow": store.window?.makeKeyAndOrderFront(nil)
         case "termscreen":

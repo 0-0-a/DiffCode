@@ -51,7 +51,9 @@ struct DialogView: View {
             .padding(.top, 20)
 
             if !request.items.isEmpty {
-                let list = VStack(spacing: 0) {
+                // Lazy: a push of 300 files listed them all, and a plain stack laid every row out again at each turn of
+                // the wheel (about 60 ms each), so scrolling stuttered.
+                let list = LazyVStack(spacing: 0) {
                     ForEach(Array(request.items.enumerated()), id: \.offset) { index, item in
                         if index > 0 {
                             Rectangle().fill(Color.difHairline).frame(height: 1).padding(.leading, item.isHeader ? 0 : 36)
