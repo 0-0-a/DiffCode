@@ -50,7 +50,7 @@ pub fn look(dir: &Path, known: Option<&Path>, wanted: Wanted) -> Answers {
     let at = ssh::location(dir);
     // A Windows computer is asked once, in one script; a Unix one keeps its connections and is asked as before.
     let windows = match &at {
-        Some(at) => matches!(ssh::windows_bash(&at.target), Ok(Some(_))),
+        Some(at) => ssh::is_windows(&at.target).unwrap_or(false),
         None => false,
     };
     if !windows {
@@ -102,7 +102,6 @@ fn asked_in_one_script(dir: &Path, known: Option<&Path>, wanted: Wanted) -> Answ
             Step::Status => {
                 status = Some(if reply.status == 0 { Ok(git::parse_status(&reply.output)) } else { Err(git::remote_failure(reply)) });
             }
-            Step::Names => {}
             Step::Numstat if reply.status == 0 => numstat = git::parse_numstat(&reply.output),
             Step::Staged if reply.status == 0 => staged = git::parse_numstat(&reply.output),
             Step::Unstaged if reply.status == 0 => unstaged = git::parse_numstat(&reply.output),

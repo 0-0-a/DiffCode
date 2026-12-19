@@ -446,7 +446,8 @@ fn launch(target: &Target, shell: &Shell) -> (PathBuf, Vec<String>) {
 /// connection lasts. A Windows computer is never given such a shell: see `windows_script_command`.
 fn shell_command(shell: &Shell) -> String {
     match shell {
-        Shell::Windows(_) => unreachable!("a Windows computer runs each script as a file"),
+        // A Windows computer never gets here: its work runs as script files (see `windows_script_command`).
+        Shell::Windows(_) => String::new(),
         Shell::Posix => "exec /bin/sh".to_string(),
     }
 }
@@ -572,20 +573,20 @@ fn run_windows(target: &Target, bash: &str, command: &str, input: Option<&[u8]>,
     Ok(replies.remove(0))
 }
 
-/// Where the Git Bash of a Windows computer is: from what an earlier connection found, or asked for now when the
-/// computer was not tried yet. None for a Unix computer; an error when the computer could not be reached.
-pub fn windows_bash(target: &Target) -> Result<Option<String>, Error> {
-    if let Shell::Windows(bash) = shell_for(target) {
-        return Ok(Some(bash));
+/// Whether the computer there runs Windows, found out now when it was not tried yet (the first look at one costs the
+/// connections that tell it apart from a Unix computer). An error when the computer could not be reached.
+pub fn is_windows(target: &Target) -> Result<bool, Error> {
+    if matches!(shell_for(target), Shell::Windows(_)) {
+        return Ok(true);
     }
     match connection(target).acquire()? {
-        Attached::Scripts(bash) => {
+        Attached::Scripts(_) => {
             connection(target).release_script(None);
-            Ok(Some(bash))
+            Ok(true)
         }
         Attached::Session(session) => {
             connection(target).release(session);
-            Ok(None)
+            Ok(false)
         }
     }
 }
@@ -599,9 +600,6 @@ pub fn unexpected_reply() -> String {
 /// Runs `commands` on a Windows computer in one ssh: one script with one `@@DC` frame per command, in order. Blocks,
 /// after the writes asked before it. Only for a computer already known to run Windows (see `windows_bash`).
 pub fn run_all(target: &Target, commands: &[String], cancel: Option<&crate::git::CancelToken>) -> Result<Vec<Reply>, Error> {
-    if !matches!(shell_for(target), Shell::Windows(_)) {
-        return Err(Error { kind: Kind::Remote, target: target.clone(), detail: l("This computer does not run scripts.", "这台电脑不按脚本执行。").to_string() });
-    }
     if commands.is_empty() {
         return Ok(Vec::new());
     }

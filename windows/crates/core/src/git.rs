@@ -276,11 +276,6 @@ const BASE_ARGS: &[&str] = &["--no-pager", "-c", "core.quotepath=false", "-c", "
 /// What `status_with` asks git for: the same line is what a refresh sends with the rest of its work.
 const STATUS_ARGS: &[&str] = &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"];
 
-/// `BASE_ARGS` as one piece of a shell line, for a command that carries more of its own (`refresh`).
-pub fn base_arguments() -> String {
-    BASE_ARGS.join(" ")
-}
-
 /// The shell line that runs `git <args>` in a repository on another computer, exactly as `Cmd::run_remote` does, so
 /// that a command sent in a batch of its own gives the same answer as one sent alone.
 pub fn remote_line(dir: &Path, args: &[String]) -> String {
@@ -598,12 +593,7 @@ impl Cmd {
         if self.ok.contains(&reply.status) {
             return Ok(reply.output);
         }
-        let mut msg = reply.error_text();
-        let head = String::from_utf8_lossy(&reply.output[..reply.output.len().min(4096)]).trim().to_string();
-        if !head.is_empty() && (head.contains("CONFLICT") || msg.is_empty()) {
-            msg = if msg.is_empty() { head } else { format!("{head}\n{msg}") };
-        }
-        Err(Error::Failed { status: reply.status, message: msg })
+        Err(remote_failure(&reply))
     }
 
     pub fn run_string(self) -> Result<String> {
@@ -1764,17 +1754,7 @@ pub fn list_files(dir: &Path) -> Vec<String> {
 pub fn list_files_line(dir: &Path) -> String {
     let listed = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
     let deleted = ["diff", "--cached", "--name-only", "--diff-filter=D", "-M", "-z"];
-    match ssh::location(dir) {
-        Some(_) => format!("{}; {}", remote_line(dir, &args(&listed)), remote_line(dir, &args(&deleted))),
-        None => format!(
-            "cd -- {} && git {} {}; git {} {}",
-            ssh::quote(&dir.to_string_lossy()),
-            base_arguments(),
-            listed.join(" "),
-            base_arguments(),
-            deleted.join(" ")
-        ),
-    }
+    format!("{}; {}", remote_line(dir, &args(&listed)), remote_line(dir, &args(&deleted)))
 }
 
 /// The files `list_files` lists, from the listings it asks for: a NUL-separated name each, the second listing's names
@@ -1805,10 +1785,7 @@ const IGNORED_ARGS: [&str; 7] =
 
 /// The one command `list_ignored` asks, as a shell line, for a refresh that sends it with the rest of its work.
 pub fn list_ignored_line(dir: &Path) -> String {
-    match ssh::location(dir) {
-        Some(_) => remote_line(dir, &args(&IGNORED_ARGS)),
-        None => format!("cd -- {} && git {} {}", ssh::quote(&dir.to_string_lossy()), base_arguments(), IGNORED_ARGS.join(" ")),
-    }
+    remote_line(dir, &args(&IGNORED_ARGS))
 }
 
 /// What `list_ignored` lists: the names of the ignored entries, each after its `!! ` marker and ended by a NUL.

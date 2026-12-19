@@ -354,11 +354,8 @@ pub struct Project {
     pub needs_refresh_when_visible: bool,
     /// The tree lists ignored files too (Show Ignored Files).
     pub shows_ignored: bool,
-    /// The files a refresh fetched along with the status: the tree is built from these instead of asking the computer
-    /// again for what the refresh already brought back.
-    fetched_files: Option<std::sync::Arc<Vec<String>>>,
-    /// The ignored files a refresh fetched along with them (kept apart: a refresh need not list the files again to
-    /// bring the ignored ones, and one without them must not be taken for an empty list).
+    /// The ignored files a refresh fetched along with the status: the tree is built from them instead of asking the
+    /// computer again. Kept apart from the file listing, which a refresh need not ask for again to bring them.
     fetched_ignored: Option<Vec<String>>,
 }
 
@@ -470,7 +467,6 @@ impl Project {
             tree_stamp: None,
             tree_force_reload: false,
             shows_ignored: false,
-            fetched_files: None,
             fetched_ignored: None,
             tree_filter_generation: 0,
             needs_refresh_when_visible: false,
@@ -748,7 +744,6 @@ impl Project {
                     for waiter in std::mem::take(&mut p.file_index_waiters) {
                         waiter(p, list.clone());
                     }
-                    p.fetched_files = Some(list);
                 }
                 if let Some(ignored) = answers.ignored {
                     p.fetched_ignored = Some(ignored);
@@ -1354,9 +1349,6 @@ impl Project {
         let fetched_ignored = self.fetched_ignored.take();
         if current {
             let list = std::sync::Arc::new(self.tree_index.as_ref().map(|i| i.listed_paths()).unwrap_or_default());
-            self.build_tree(list, fetched_ignored, first);
-        } else if let Some(list) = self.fetched_files.take() {
-            // The refresh brought the files back with the status: the tree is built from them, without another look.
             self.build_tree(list, fetched_ignored, first);
         } else {
             self.with_files(move |p, list| p.build_tree(list, fetched_ignored, first));
