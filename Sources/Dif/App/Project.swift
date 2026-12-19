@@ -6,19 +6,29 @@ enum ProjectTab: String { case changes, log }
 
 /// The Log narrowed to one file's commits, or to the commits that changed some of its lines.
 struct HistoryFilter: Equatable {
-    /// The file's path in `rev`.
+    /// The file's path in `rev`, or the folder's.
     var path: String
     /// 1-based lines of the file as `rev` has it; nil for the whole file.
     var lines: ClosedRange<Int>?
     /// Where the history starts, and where `lines` are counted.
     var rev: String = "HEAD"
+    /// `path` is a folder: the Log lists the commits that changed anything under it, and each commit only what it
+    /// changed there.
+    var isFolder = false
 
     var name: String { (path as NSString).lastPathComponent }
 
-    /// "Main.kt", "Main.kt:12-20".
+    /// "Main.kt", "Main.kt:12-20", "Sources/".
     var label: String {
+        if isFolder { return name + "/" }
         guard let lines else { return name }
         return lines.count > 1 ? "\(name):\(lines.lowerBound)-\(lines.upperBound)" : "\(name):\(lines.lowerBound)"
+    }
+
+    /// For a folder's history, whether a commit's change is in the folder: a file moved out of it or into it counts.
+    func holds(_ change: FileChange) -> Bool {
+        let prefix = path + "/"
+        return change.path.hasPrefix(prefix) || change.oldPath?.hasPrefix(prefix) == true
     }
 }
 
@@ -676,7 +686,10 @@ final class Project: Identifiable {
             var page: [Commit] = []
             var paths: [String: String] = [:]
             if let history {
-                if let lines = history.lines {
+                if history.isFolder {
+                    page = (try? await Git.folderHistory(history.path, in: self.url, skip: skip, limit: limit, query: query,
+                                                         scope: (author?.logArguments ?? []) + (history.rev != "HEAD" ? [history.rev] : scope))) ?? []
+                } else if let lines = history.lines {
                     async let commits = Git.lineHistory(history.path, lines: lines, rev: history.rev, in: self.url,
                                                         skip: skip, limit: limit, query: query, author: author)
                     // `git log -L` cannot name the file in each commit; the file's own history can.
@@ -790,8 +803,9 @@ final class Project: Identifiable {
             let hashes = picked.map(\.hash)
             commitTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                let files = (try? await Git.combinedFiles(picked, in: self.url)) ?? []
+                var files = (try? await Git.combinedFiles(picked, in: self.url)) ?? []
                 if Task.isCancelled || self.pickedCommits.map(\.hash) != hashes { return }
+                if let history = self.history, history.isFolder { files = files.filter { history.holds($0.change) } }
                 self.combined = Dictionary(files.map { ($0.change.path, (after: $0.after, before: $0.before)) }, uniquingKeysWith: { a, _ in a })
                 self.commitFiles = files.map(\.change)
                 self.commitBody = picked.map { "\($0.shortHash)  \($0.subject)" }.joined(separator: "\n")
@@ -807,14 +821,16 @@ final class Project: Identifiable {
             guard let self else { return }
             async let filesResult = Git.commitFiles(commit, in: self.url)
             async let bodyResult = Git.commitBody(commit.hash, in: self.url)
-            let files = (try? await filesResult) ?? []
+            var files = (try? await filesResult) ?? []
             let body = await bodyResult
             if Task.isCancelled || self.selectedCommitID != commit.id { return }
+            // A folder's history lists only what each commit changed in that folder.
+            if let history = self.history, history.isFolder { files = files.filter(history.holds) }
             self.commitFiles = files
             self.commitBody = body
             self.combined = nil
             // A file's history shows that file in each commit, under whatever name it had there.
-            if let history = self.history {
+            if let history = self.history, !history.isFolder {
                 let path = self.historyPaths[commit.hash] ?? history.path
                 if let file = files.first(where: { $0.path == path }) ?? files.first(where: { $0.oldPath == path || $0.path == history.path }) {
                     self.selectedCommitFileID = ChangeRow.fileID(file)

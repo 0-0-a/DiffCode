@@ -121,6 +121,11 @@ extension AppStore {
                                                  : historyFilter(for: request, lines: lines, in: project) != nil
     }
 
+    /// The history of a folder in the project: the commits that changed anything under it.
+    func showFolderHistory(path: String, in project: Project) {
+        showHistory(HistoryFilter(path: path, isFolder: true), in: project)
+    }
+
     /// The history of a file in the project, by its path in the working tree.
     func showHistory(path: String, in project: Project) {
         if let change = project.changes.first(where: { $0.path == path }), change.kind == .untracked || change.kind == .added {

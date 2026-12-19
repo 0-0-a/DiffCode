@@ -244,6 +244,14 @@ struct FileTreePanel: View {
         return index.listedPaths.contains { $0.hasPrefix(prefix) && !gone.contains($0) }
     }
 
+    /// Whether a folder holds a file git knows, so has commits to list: one of only new files has none.
+    private func folderHasHistory(_ row: TreeRow) -> Bool {
+        guard !row.isIgnored, let index = project.treeIndex else { return false }
+        let prefix = row.path + "/"
+        let new = Set(project.changes.lazy.filter { $0.kind == .untracked || $0.kind == .added }.map(\.path))
+        return index.listedPaths.contains { $0.hasPrefix(prefix) && !new.contains($0) }
+    }
+
     /// Built on the right-click, by the list's one AppKit view: a SwiftUI `.contextMenu` on every row kept some
     /// 20 KB alive for each row ever shown, and a big tree shows thousands.
     private func menu(_ row: TreeRow) -> NSMenu {
@@ -253,8 +261,12 @@ struct FileTreePanel: View {
         if row.isDirectory {
             add(row.isExpanded ? L("Collapse", "折叠") : L("Expand", "展开")) { toggle(row) }
             add(L("Collapse All", "全部折叠")) { project.treeExpanded.removeAll() }
+            let history = folderHasHistory(row)
+            if history || AppEnvironment.hasTerminal { menu.addItem(.separator()) }
+            if history {
+                add(L("Show History", "查看历史")) { store.showFolderHistory(path: row.path, in: project) }
+            }
             if AppEnvironment.hasTerminal {
-                menu.addItem(.separator())
                 add(L("Open Terminal Here", "在这里打开终端")) { store.terminals.open(in: project, directory: url) }
             }
             menu.addItem(.separator())

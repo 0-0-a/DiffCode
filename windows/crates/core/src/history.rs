@@ -236,6 +236,24 @@ pub fn file_history(
     Ok((commits, paths))
 }
 
+/// Commits that changed anything under the folder `path`, newest first. Git follows renames for one file only, so
+/// this is what changed under the folder's present name. `scope` is where the history starts: nothing for HEAD,
+/// `--all`, or a revision.
+pub fn folder_history(path: &str, dir: &Path, skip: usize, limit: usize, query: &str, scope: &[String]) -> git::Result<Vec<Commit>> {
+    let mut args: Vec<String> = vec![
+        "log".into(),
+        format!("--format={}", git::LOG_FORMAT),
+        "--decorate=full".into(),
+        format!("--skip={skip}"),
+        format!("--max-count={limit}"),
+    ];
+    args.extend(grep_arguments(query));
+    args.extend(scope.iter().cloned());
+    args.push("--".into());
+    args.push(path.to_string());
+    Ok(parse_log(&git::cmd(dir, args).ok(&[0, 128]).run()?))
+}
+
 /// Parses `git log --format=%x1e<fields> --name-only -z`: `\x1e<fields>\0\n<path>\0` per commit.
 pub fn parse_file_history(data: &[u8]) -> (Vec<Commit>, HashMap<String, String>) {
     let mut commits = Vec::new();
@@ -1287,5 +1305,58 @@ refs/tags/v1\x1fv1\x1ftagobj\x1fpeeled\x1f\x1f\x1f \x1f50\x1f\x1e";
     fn parse_recent_checkouts_deduplicates_and_ignores_non_checkouts() {
         let log = b"commit: add recent branches\ncheckout: moving from develop to main\ncheckout: moving from feature/team/alpha to develop\ncheckout: moving from master to refs/heads/feature/team/alpha\ncheckout: moving from dev to main\nmerge feature/x: Fast-forward\ncheckout: moving from main to 1a2b3c4d\n";
         assert_eq!(parse_recent_checkouts(log), vec!["main", "develop", "feature/team/alpha", "1a2b3c4d"]);
+    }
+
+    /// Work in `Sources` and `Docs`, a file moved out of `Sources`, a branch of its own, and a folder named like the
+    /// start of `Sources`.
+    fn folder_repository(root: &Path) {
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success(), "git {args:?}");
+        };
+        let write = |path: &str, text: &str| {
+            let full = root.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        };
+        let commit = |message: &str| {
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", message]);
+        };
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "Test Author"], &["config", "user.email", "test@example.com"],
+                     &["config", "commit.gpgsign", "false"], &["config", "core.autocrlf", "false"]] {
+            git(args);
+        }
+        write("Sources/Orbit.swift", "let speed = 1\n");
+        write("Docs/Guide.md", "# Guide\n");
+        commit("Start the orbit");
+        write("Docs/Guide.md", "# Guide\n\nHow to launch.\n");
+        commit("Write the guide");
+        write("Sources/Orbit.swift", "let speed = 2\n");
+        write("Docs/Guide.md", "# Guide\n\nHow to launch, faster.\n");
+        commit("Speed up the orbit");
+        std::fs::create_dir_all(root.join("Tools")).unwrap();
+        git(&["mv", "Sources/Orbit.swift", "Tools/Orbit.swift"]);
+        commit("Move the orbit into Tools");
+        write("SourcesExtra/Note.md", "note\n");
+        commit("Add a note");
+        git(&["checkout", "-q", "-b", "side"]);
+        write("Sources/Moon.swift", "let phase = 0\n");
+        commit("Add the moon");
+        git(&["checkout", "-q", "main"]);
+    }
+
+    #[test]
+    fn a_folders_history_lists_the_commits_that_changed_anything_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        folder_repository(dir.path());
+        let subjects = |commits: Vec<Commit>| commits.into_iter().map(|c| c.subject).collect::<Vec<_>>();
+        let history = |skip, limit, query: &str, scope: &[String]| folder_history("Sources", dir.path(), skip, limit, query, scope).unwrap();
+        assert_eq!(subjects(history(0, 50, "", &[])), ["Move the orbit into Tools", "Speed up the orbit", "Start the orbit"]);
+        // Searched, paged, and over every branch, as a file's history is.
+        assert_eq!(subjects(history(0, 50, "SPEED", &[])), ["Speed up the orbit"]);
+        assert_eq!(subjects(history(1, 1, "", &[])), ["Speed up the orbit"]);
+        let mut all = subjects(history(0, 50, "", &["--all".to_string()]));
+        all.sort();
+        assert_eq!(all, ["Add the moon", "Move the orbit into Tools", "Speed up the orbit", "Start the orbit"]);
     }
 }

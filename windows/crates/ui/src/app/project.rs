@@ -62,12 +62,15 @@ pub enum ProjectTab {
 /// The Log narrowed to one file's commits, or to the commits that changed some of its lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryFilter {
-    /// The file's path in `rev`.
+    /// The file's path in `rev`, or the folder's.
     pub path: String,
     /// 1-based lines of the file as `rev` has it; None for the whole file.
     pub lines: Option<(usize, usize)>,
     /// Where the history starts, and where `lines` are counted.
     pub rev: String,
+    /// `path` is a folder: the Log lists the commits that changed anything under it, and each commit only what it
+    /// changed there.
+    pub folder: bool,
 }
 
 impl HistoryFilter {
@@ -75,8 +78,17 @@ impl HistoryFilter {
         crate::core::util::file_name(&self.path)
     }
 
-    /// "Main.kt", "Main.kt:12-20".
+    /// For a folder's history, whether a commit's change is in the folder: a file moved out of it or into it counts.
+    pub fn holds(&self, change: &FileChange) -> bool {
+        let prefix = format!("{}/", self.path);
+        change.path.starts_with(&prefix) || change.old_path.as_deref().is_some_and(|p| p.starts_with(&prefix))
+    }
+
+    /// "Main.kt", "Main.kt:12-20", "Sources/".
     pub fn label(&self) -> String {
+        if self.folder {
+            return format!("{}/", self.name());
+        }
         match self.lines {
             None => self.name().to_string(),
             Some((a, b)) if b > a => format!("{}:{a}-{b}", self.name()),
@@ -1003,7 +1015,11 @@ impl Project {
             move || {
                 let mut paths = HashMap::new();
                 let page = if let Some(filter) = filter {
-                    if let Some(lines) = filter.lines {
+                    if filter.folder {
+                        let mut scope: Vec<String> = author.as_ref().map(git::LogAuthor::log_arguments).unwrap_or_default();
+                        scope.extend(if filter.rev != "HEAD" { vec![filter.rev.clone()] } else { log_scope.clone() });
+                        history::folder_history(&filter.path, &url, skip, limit, &query, &scope).unwrap_or_default()
+                    } else if let Some(lines) = filter.lines {
                         // `git log -L` cannot name the file in each commit; the file's own history can.
                         if reset || !knows_paths {
                             let scope = vec![filter.rev.clone()];
@@ -1088,6 +1104,10 @@ impl Project {
                     if p.commit_generation != generation || p.picked_commits().iter().map(|c| &c.hash).ne(hashes.iter()) {
                         return;
                     }
+                    let mut files = files;
+                    if let Some(filter) = p.history.as_ref().filter(|f| f.folder) {
+                        files.retain(|f| filter.holds(&f.change));
+                    }
                     p.combined = Some(files.iter().map(|f| (f.change.path.clone(), (f.after.clone(), f.before.clone()))).collect());
                     p.commit_files = files.into_iter().map(|f| f.change).collect();
                     p.commit_body = message;
@@ -1110,11 +1130,16 @@ impl Project {
                 if p.commit_generation != generation || p.selected_commit_id.as_deref() != Some(commit.hash.as_str()) {
                     return;
                 }
+                let mut files = files;
+                // A folder's history lists only what each commit changed in that folder.
+                if let Some(filter) = p.history.as_ref().filter(|f| f.folder) {
+                    files.retain(|f| filter.holds(f));
+                }
                 p.commit_files = files;
                 p.commit_body = body;
                 p.combined = None;
                 // A file's history shows that file in each commit, under whatever name it had there.
-                if let Some(filter) = &p.history {
+                if let Some(filter) = p.history.as_ref().filter(|f| !f.folder) {
                     let path = p.history_paths.get(&commit.hash).cloned().unwrap_or_else(|| filter.path.clone());
                     let file = p.commit_files.iter().find(|f| f.path == path).or_else(|| {
                         p.commit_files.iter().find(|f| f.old_path.as_deref() == Some(path.as_str()) || f.path == filter.path)
@@ -1519,5 +1544,83 @@ mod tests {
         assert_eq!(p.log_graph().unwrap()[0].commit.hash, "d");
         p.commits[0].refs = vec!["HEAD -> refs/heads/main".into()];
         assert_eq!(p.log_graph().unwrap()[0].commit.refs, ["HEAD -> refs/heads/main"]);
+    }
+    #[test]
+    fn a_folder_filter_holds_what_is_under_it_and_what_moved_in_or_out() {
+        let folder = HistoryFilter { path: "Sources".into(), lines: None, rev: "HEAD".into(), folder: true };
+        assert_eq!(folder.label(), "Sources/");
+        assert_eq!(HistoryFilter { path: "app/Sources".into(), ..folder.clone() }.label(), "Sources/");
+        let change = |path: &str, old: Option<&str>| FileChange::new(path, old.map(String::from), ChangeKind::Modified);
+        assert!(folder.holds(&change("Sources/Orbit.swift", None)));
+        assert!(folder.holds(&change("Sources/Deep/Moon.swift", None)));
+        assert!(folder.holds(&change("Tools/Orbit.swift", Some("Sources/Orbit.swift"))));
+        assert!(!folder.holds(&change("Docs/Guide.md", None)));
+        assert!(!folder.holds(&change("SourcesExtra/Note.md", None)));
+    }
+
+    /// From the file tree: the folder's commits, and in each only what it changed there, its first file picked.
+    #[test]
+    fn each_commit_in_a_folders_history_lists_only_what_changed_in_the_folder() {
+        use crate::app::settings::Settings;
+        use crate::app::App;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("orbit");
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&root).status().unwrap().success(), "git {args:?}");
+        };
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "Test Author"], &["config", "user.email", "test@example.com"],
+                     &["config", "commit.gpgsign", "false"], &["config", "core.autocrlf", "false"]] {
+            git(args);
+        }
+        let write = |path: &str, text: &str| {
+            let full = root.join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        };
+        write("Sources/Orbit.swift", "let speed = 1\n");
+        write("Docs/Guide.md", "# Guide\n");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "Start the orbit"]);
+        write("Sources/Orbit.swift", "let speed = 2\n");
+        write("Docs/Guide.md", "# Guide\n\nFaster.\n");
+        git(&["commit", "-q", "-am", "Speed up the orbit"]);
+        write("Docs/Guide.md", "# Guide\n\nFaster still.\n");
+        git(&["commit", "-q", "-am", "Write the guide"]);
+
+        let mut app = App::new(Settings::load(&dir.path().join("settings.ini")));
+        let mut p = Project::new(1, root.clone());
+        p.refresh();
+        app.projects = vec![p];
+        app.next_project_id = 2;
+        app.selected = Some(1);
+        let settle = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+            for _ in 0..300 {
+                app.tick();
+                app.drain_events();
+                if done(app) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("timed out");
+        };
+        settle(&mut app, &|app| app.projects[0].has_loaded && !app.projects[0].is_refreshing);
+
+        app.show_folder_history("Sources", 1);
+        assert_eq!(app.projects[0].tab, ProjectTab::Log);
+        settle(&mut app, &|app| app.projects[0].commits.len() == 2 && !app.projects[0].commit_files.is_empty());
+        let p = &app.projects[0];
+        assert_eq!(p.commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Speed up the orbit", "Start the orbit"]);
+        assert_eq!(p.commit_files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["Sources/Orbit.swift"], "not the guide");
+        assert_eq!(p.selected_commit_file_id.as_deref(), Some(ChangeRow::file_id("Sources/Orbit.swift").as_str()));
+
+        // Back to the whole Log: every file of the commit again.
+        app.end_history();
+        settle(&mut app, &|app| app.projects[0].commits.len() == 3);
+        let hash = app.projects[0].commits[1].hash.clone();
+        app.projects[0].selected_commit_id = Some(hash);
+        app.projects[0].load_selected_commit(Box::new(|_: &mut App| {}));
+        settle(&mut app, &|app| app.projects[0].commit_files.len() == 2);
     }
 }

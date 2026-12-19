@@ -340,7 +340,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = repository(dir.path());
         let mut app = app_with(dir.path(), root.clone());
-        app.projects[0].history = Some(crate::app::project::HistoryFilter { path: "src/Cart.kt".into(), lines: None, rev: "HEAD".into() });
+        app.projects[0].history = Some(crate::app::project::HistoryFilter { path: "src/Cart.kt".into(), lines: None, rev: "HEAD".into(), folder: false });
 
         let (add, change) = (hash(&root, "HEAD~3"), hash(&root, "HEAD~2"));
         let picked = entry(&change, "old/Cart.kt", Some((add.clone(), "old/Cart.kt".into())));

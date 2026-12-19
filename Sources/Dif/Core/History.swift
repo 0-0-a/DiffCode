@@ -191,6 +191,16 @@ extension Git {
         return (Array(commits.dropFirst(skip).prefix(limit)), history.paths)
     }
 
+    /// Commits that changed anything under the folder `path`, newest first. Git follows renames for one file only, so
+    /// this is what changed under the folder's present name.
+    /// - Parameter scope: where the history starts: nothing for HEAD, `--all`, or a revision.
+    static func folderHistory(_ path: String, in dir: URL, skip: Int, limit: Int, query: String = "",
+                              scope: [String] = []) async throws -> [Commit] {
+        let args = ["log", "--format=\(logFormat)", "--decorate=full", "--skip=\(skip)", "--max-count=\(limit)"]
+            + grepArguments(query) + scope + ["--", path]
+        return parseLog(try await run(args, in: dir, okStatuses: [0, 128]))
+    }
+
     /// Parses `git log --format=%x1e<fields> --name-only -z`: `\x1e<fields>\0\n<path>\0` per commit.
     static func parseFileHistory(_ data: Data) -> (commits: [Commit], paths: [String: String]) {
         var commits: [Commit] = []

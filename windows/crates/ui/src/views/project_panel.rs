@@ -1357,8 +1357,15 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
         // The Log lists one file's commits (or its lines'); ✕ goes back to the branch.
         let chip = area.take_top(t.s(28.0));
         let label = history.label();
-        let tip = if history.rev == "HEAD" { history.path.clone() } else { format!("{} @ {}", history.path, short(&history.rev)) };
-        let icon = if history.lines.is_none() { Icon::History } else { Icon::TextExpand };
+        let path = if history.folder { format!("{}/", history.path) } else { history.path.clone() };
+        let tip = if history.rev == "HEAD" { path } else { format!("{path} @ {}", short(&history.rev)) };
+        let icon = if history.folder {
+            Icon::Folder
+        } else if history.lines.is_none() {
+            Icon::History
+        } else {
+            Icon::TextExpand
+        };
         if filter_chip(ui, Id::new("history-chip"), chip, icon, &lf!("History of {label}", "{label} 的历史"), &tip, &l("Back to the whole Log", "回到完整历史")) {
             app.end_history();
             return;
@@ -1432,7 +1439,13 @@ fn log_panel(app: &mut App, vs: &mut ViewState, ui: &mut Ui, platform: &mut dyn 
         if p.is_loading_log {
             components::spinner(ui, area.center(), t.s(8.0), t.text3);
         } else if let Some(history) = &p.history {
-            let title = if history.lines.is_none() { l("No commits changed this file", "没有提交改动过这个文件") } else { l("No commits changed these lines", "没有提交改动过这些行") };
+            let title = if history.folder {
+                l("No commits changed this folder", "没有提交改动过这个文件夹")
+            } else if history.lines.is_none() {
+                l("No commits changed this file", "没有提交改动过这个文件")
+            } else {
+                l("No commits changed these lines", "没有提交改动过这些行")
+            };
             let detail = if p.log_query.text.is_empty() { String::new() } else { l("Nothing matches the search.", "没有符合搜索条件的提交。") };
             components::empty_state(ui, area, Icon::History, &title, &detail);
         } else if let Some(range) = &p.log_range {

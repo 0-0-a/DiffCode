@@ -351,6 +351,17 @@ fn tracks_files(app: &App, id: ProjectId, row: &TreeRow) -> bool {
     p.tree_index().is_some_and(|index| index.holds_other_than(&row.path, &gone))
 }
 
+/// Whether a folder holds a file git knows, so has commits to list: one of only new files has none.
+fn folder_has_history(app: &App, id: ProjectId, row: &TreeRow) -> bool {
+    let Some(p) = app.project(id) else { return false };
+    if row.ignored {
+        return false;
+    }
+    let new: std::collections::HashSet<&str> =
+        p.changes().iter().filter(|c| matches!(c.kind, ChangeKind::Untracked | ChangeKind::Added)).map(|c| c.path.as_str()).collect();
+    p.tree_index().is_some_and(|index| index.holds_other_than(&row.path, &new))
+}
+
 fn row_menu(app: &mut App, id: ProjectId, row: &TreeRow) -> Vec<MenuItem> {
     let Some(p) = app.project(id) else { return Vec::new() };
     let full = crate::core::diff::join_repo_path(&p.url, &row.path);
@@ -370,8 +381,15 @@ fn row_menu(app: &mut App, id: ProjectId, row: &TreeRow) -> Vec<MenuItem> {
                 p.tree_expanded.clear();
             }
         }));
-        if app.has_terminal() {
+        let history = folder_has_history(app, id, row);
+        if history || app.has_terminal() {
             items.push(MenuItem::separator());
+        }
+        if history {
+            let path = row.path.clone();
+            items.push(MenuItem::new(l("Show History", "查看历史"), move |app| app.show_folder_history(&path, id)));
+        }
+        if app.has_terminal() {
             let dir = full.clone();
             items.push(MenuItem::new(l("Open Terminal Here", "在这里打开终端"), move |app| {
                 app.open_terminal(id, Some(dir));

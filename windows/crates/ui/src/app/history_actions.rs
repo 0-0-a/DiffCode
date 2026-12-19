@@ -126,7 +126,7 @@ impl App {
             self.jobs.spawn(
                 move || history::head_lines(&path, &hp, selected.1, &url),
                 move |app: &mut App, lines: Option<(usize, usize)>| match lines {
-                    Some((a, b)) => app.show_history(HistoryFilter { path: head_path, lines: Some((a + 1, b + 1)), rev: "HEAD".into() }, id, None),
+                    Some((a, b)) => app.show_history(HistoryFilter { path: head_path, lines: Some((a + 1, b + 1)), rev: "HEAD".into(), folder: false }, id, None),
                     None => app.show_toast(not_committed),
                 },
             );
@@ -160,6 +160,11 @@ impl App {
         }
     }
 
+    /// The history of a folder in the project: the commits that changed anything under it.
+    pub fn show_folder_history(&mut self, path: &str, id: ProjectId) {
+        self.show_history(HistoryFilter { path: path.to_string(), lines: None, rev: "HEAD".into(), folder: true }, id, None);
+    }
+
     /// The history of a file in the project, by its path in the working tree.
     pub fn show_history_of_path(&mut self, path: &str, id: ProjectId) {
         if self.is_new_since_head(path, id) {
@@ -168,7 +173,7 @@ impl App {
         }
         let Some(p) = self.project(id) else { return };
         let head_path = p.changes().iter().find(|c| c.path == path).and_then(|c| c.old_path.clone()).unwrap_or(path.to_string());
-        self.show_history(HistoryFilter { path: head_path, lines: None, rev: "HEAD".into() }, id, None);
+        self.show_history(HistoryFilter { path: head_path, lines: None, rev: "HEAD".into(), folder: false }, id, None);
     }
 
     /// What to list for the history of the file a document shows, or of some of its lines (0-based, on one side).
@@ -185,7 +190,7 @@ impl App {
                 let head_path = p.changes().iter().find(|c| c.path == request.path).and_then(|c| c.old_path.clone()).unwrap_or(request.path.clone());
                 let Some((side, range)) = lines else {
                     // The whole file: its history up to HEAD, under the name HEAD knows it by.
-                    return Some(HistoryFilter { path: head_path, lines: None, rev: "HEAD".into() });
+                    return Some(HistoryFilter { path: head_path, lines: None, rev: "HEAD".into(), folder: false });
                 };
                 let Source::Worktree { base } = &request.source else { return None };
                 // The index's lines (#35) are in no commit to start a history from.
@@ -198,6 +203,7 @@ impl App {
                         path: request.old_path.clone().unwrap_or(request.path.clone()),
                         lines: one_based(range),
                         rev: base.clone(),
+                        folder: false,
                     });
                 }
                 if !request.is_against_head() {
@@ -205,7 +211,7 @@ impl App {
                 }
                 let doc = self.viewer.document()?;
                 let mapped = history::old_lines_for_new(range, doc.hunks(), doc.left.len())?;
-                Some(HistoryFilter { path: head_path, lines: one_based(mapped), rev: "HEAD".into() })
+                Some(HistoryFilter { path: head_path, lines: one_based(mapped), rev: "HEAD".into(), folder: false })
             }
             Source::Staged { base } => {
                 if request.kind == Some(ChangeKind::Added) {
@@ -213,12 +219,12 @@ impl App {
                 }
                 let path = request.old_path.clone().unwrap_or(request.path.clone());
                 let Some((side, range)) = lines else {
-                    return Some(HistoryFilter { path, lines: None, rev: "HEAD".into() });
+                    return Some(HistoryFilter { path, lines: None, rev: "HEAD".into(), folder: false });
                 };
                 if side != Side::Left || base == EMPTY_TREE {
                     return None;
                 }
-                Some(HistoryFilter { path, lines: one_based(range), rev: base.clone() })
+                Some(HistoryFilter { path, lines: one_based(range), rev: base.clone(), folder: false })
             }
             Source::Commit { hash, parent } => {
                 let Some((side, range)) = lines else {
@@ -227,12 +233,13 @@ impl App {
                             path: request.old_path.clone().unwrap_or(request.path.clone()),
                             lines: None,
                             rev: parent.clone(),
+                            folder: false,
                         });
                     }
                     // From HEAD while the file is still there under that name, which shows what came after too.
                     // Not looked for on another computer (#13): from the commit, which is right either way.
                     let exists = !crate::core::ssh::is_remote(&p.url) && join_repo_path(&p.url, &request.path).exists();
-                    return Some(HistoryFilter { path: request.path.clone(), lines: None, rev: if exists { "HEAD".into() } else { hash.clone() } });
+                    return Some(HistoryFilter { path: request.path.clone(), lines: None, rev: if exists { "HEAD".into() } else { hash.clone() }, folder: false });
                 };
                 if side == Side::Left {
                     let parent = parent.as_ref()?;
@@ -240,17 +247,18 @@ impl App {
                         path: request.old_path.clone().unwrap_or(request.path.clone()),
                         lines: one_based(range),
                         rev: parent.clone(),
+                        folder: false,
                     });
                 }
-                Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone() })
+                Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone(), folder: false })
             }
             Source::Revision { hash } => {
                 // The file as a commit has it (#119): like the right side of that commit's diff.
                 let Some((_, range)) = lines else {
                     let exists = !crate::core::ssh::is_remote(&p.url) && join_repo_path(&p.url, &request.path).exists();
-                    return Some(HistoryFilter { path: request.path.clone(), lines: None, rev: if exists { "HEAD".into() } else { hash.clone() } });
+                    return Some(HistoryFilter { path: request.path.clone(), lines: None, rev: if exists { "HEAD".into() } else { hash.clone() }, folder: false });
                 };
-                Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone() })
+                Some(HistoryFilter { path: request.path.clone(), lines: one_based(range), rev: hash.clone(), folder: false })
             }
         }
     }
@@ -259,7 +267,7 @@ impl App {
     pub fn open_annotation(&mut self, entry: AnnotationEntry) {
         let Some(id) = self.selected else { return };
         let Some(request) = self.viewer_request_in(id) else { return };
-        let filter = self.history_filter(&request, None, id).unwrap_or(HistoryFilter { path: request.path.clone(), lines: None, rev: "HEAD".into() });
+        let filter = self.history_filter(&request, None, id).unwrap_or(HistoryFilter { path: request.path.clone(), lines: None, rev: "HEAD".into(), folder: false });
         self.show_history(filter, id, Some(entry.hash.clone()));
     }
 

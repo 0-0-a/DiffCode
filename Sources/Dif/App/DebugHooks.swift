@@ -1263,7 +1263,7 @@ enum DebugHooks {
             if let project = store.currentProject {
                 let history = project.history.map { "\($0.label)@\($0.rev.prefix(7))" } ?? "-"
                 let subjects = project.commits.prefix(8).map(\.subject)
-                FileHandle.standardError.write(Data("log: tab=\(project.tab.rawValue) commits=\(project.commits.count) selected=\(project.selectedCommitID?.prefix(7) ?? "-") ref=\(project.logRefs.isEmpty ? "-" : project.logRefs.joined(separator: ",")) all=\(project.logAllBranches) author=\(project.logAuthor?.label ?? "-") files=\(project.commitFiles.count) file=\(project.selectedCommitFileID ?? "-") history=\(history) subjects=\(subjects) viewer=\(describeViewer(store))\n".utf8))
+                FileHandle.standardError.write(Data("log: tab=\(project.tab.rawValue) commits=\(project.commits.count) selected=\(project.selectedCommitID?.prefix(7) ?? "-") ref=\(project.logRefs.isEmpty ? "-" : project.logRefs.joined(separator: ",")) all=\(project.logAllBranches) author=\(project.logAuthor?.label ?? "-") files=\(project.commitFiles.count) paths=\(project.commitFiles.map(\.path)) file=\(project.selectedCommitFileID ?? "-") history=\(history) subjects=\(subjects) viewer=\(describeViewer(store))\n".utf8))
             }
         // History, Annotate, comparing
         case "annotate": store.viewer.toggleAnnotate()
@@ -1297,6 +1297,7 @@ enum DebugHooks {
                 }
             }
         case "history": if let project = store.currentProject { store.showHistory(path: argument, in: project) }
+        case "folderhistory": if let project = store.currentProject { store.showFolderHistory(path: argument, in: project) }
         case "historyfile": store.showHistoryForCurrentFile()
         case "historysel": store.showHistoryForSelection()
         case "endhistory": store.endHistory()

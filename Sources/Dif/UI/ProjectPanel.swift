@@ -1090,9 +1090,10 @@ struct LogPanel: View {
             }
             if let history = project.history {
                 // The Log lists one file's commits (or its lines'); ✕ goes back to the branch.
-                FilterChip(symbol: history.lines == nil ? "clock.arrow.circlepath" : "text.line.first.and.arrowtriangle.forward",
+                let path = history.isFolder ? history.path + "/" : history.path
+                FilterChip(symbol: history.isFolder ? "folder" : history.lines == nil ? "clock.arrow.circlepath" : "text.line.first.and.arrowtriangle.forward",
                            text: L("History of \(history.label)", "\(history.label) 的历史"),
-                           help: history.rev == "HEAD" ? history.path : "\(history.path) @ \(history.rev.prefix(7))",
+                           help: history.rev == "HEAD" ? path : "\(path) @ \(history.rev.prefix(7))",
                            clearHelp: L("Back to the whole Log", "回到完整历史")) { store.endHistory() }
             }
             if let range = project.logRange {
@@ -1118,7 +1119,8 @@ struct LogPanel: View {
                     ProgressView().controlSize(.small)
                     Spacer()
                 } else if let history = project.history {
-                    EmptyListState(symbol: "clock", title: history.lines == nil ? L("No commits changed this file", "没有提交改动过这个文件")
+                    EmptyListState(symbol: "clock", title: history.isFolder ? L("No commits changed this folder", "没有提交改动过这个文件夹")
+                                                         : history.lines == nil ? L("No commits changed this file", "没有提交改动过这个文件")
                                                                                  : L("No commits changed these lines", "没有提交改动过这些行"),
                                    detail: project.logQuery.isEmpty ? "" : L("Nothing matches the search.", "没有符合搜索条件的提交。"))
                 } else if let range = project.logRange {
