@@ -515,7 +515,7 @@ enum DebugHooks {
             FileHandle.standardError.write(Data("tabs: \(list.joined(separator: " ")) project=\(store.currentProject?.name ?? "-") maximized=\(manager.isMaximized) visible=\(manager.isVisible) size=\(size) responder=\(responder) \(mounted)\n".utf8))
         case "termstate":
             store.terminals.sessions.forEach { $0.pollForeground() }
-            let lines = store.terminals.sessions.map { "\($0.processName)|\($0.title.suffix(30)) busy=\($0.isBusy) attention=\($0.needsAttention) started=\($0.isStarted) cols=\($0.view.getTerminal().cols) rows=\($0.view.getTerminal().rows)" }
+            let lines = store.terminals.sessions.map { "\($0.processName)|\($0.title.suffix(30)) busy=\($0.isBusy) working=\($0.isWorking) attention=\($0.needsAttention) started=\($0.isStarted) cols=\($0.view.getTerminal().cols) rows=\($0.view.getTerminal().rows)" }
             FileHandle.standardError.write(Data("terminals: visible=\(store.terminals.isVisible) focused=\(store.terminals.focusedID != nil) \(lines)\n".utf8))
         case "termtext":
             // The visible text of the newest terminal, without trailing blank lines.

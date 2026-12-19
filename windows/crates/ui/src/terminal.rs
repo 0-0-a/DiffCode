@@ -4,8 +4,9 @@
 //! The screen lives behind a lock the reading thread also takes; the interface locks it only to draw and to act.
 
 use std::path::{Path, PathBuf};
+use std::cell::Cell;
 use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub use alacritty_terminal::event::Event as TermEvent;
 use alacritty_terminal::event::{EventListener, Notify, OnResize, WindowSize};
@@ -313,6 +314,38 @@ fn find_on_path(exe: &str) -> Option<PathBuf> {
 
 // MARK: - Session
 
+/// Whether a program is at work, told from what it prints: an agent waiting for its next task keeps running, but goes
+/// quiet.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Activity {
+    poked: Option<Instant>,
+    printed: Option<Instant>,
+}
+
+impl Activity {
+    /// Quiet this long, a program is waiting rather than at work.
+    pub const QUIET: Duration = Duration::from_millis(2500);
+    /// Output this soon after a key, a resize or a focus report is the program answering it (an echo, a redraw).
+    pub const ECHO: Duration = Duration::from_millis(1000);
+
+    /// Something was sent to the program, or its screen changed size.
+    pub fn poke(&mut self, now: Instant) {
+        self.poked = Some(now);
+    }
+
+    /// The program printed something.
+    pub fn printed(&mut self, now: Instant) {
+        if self.poked.is_some_and(|t| now.saturating_duration_since(t) < Self::ECHO) {
+            return;
+        }
+        self.printed = Some(now);
+    }
+
+    pub fn is_recent(&self, now: Instant) -> bool {
+        self.printed.is_some_and(|t| now.saturating_duration_since(t) < Self::QUIET)
+    }
+}
+
 /// A terminal tab: a shell running in a project directory (or, for a tab of no project, the home folder), and the
 /// screen that shows it.
 pub struct Session {
@@ -354,6 +387,7 @@ pub struct Session {
     notifier: Option<Notifier>,
     listener: Listener,
     started_at: Instant,
+    activity: Cell<Activity>,
 }
 
 impl Session {
@@ -387,7 +421,26 @@ impl Session {
             notifier: None,
             listener,
             started_at: Instant::now(),
+            activity: Cell::new(Activity::default()),
         }
+    }
+
+    /// A program in the foreground that printed something of its own lately: at work, not waiting for you.
+    pub fn is_working(&self) -> bool {
+        self.is_busy && self.activity.get().is_recent(Instant::now())
+    }
+
+    /// Output arrived from the program.
+    pub fn printed(&self) {
+        let mut activity = self.activity.get();
+        activity.printed(Instant::now());
+        self.activity.set(activity);
+    }
+
+    fn poke(&self) {
+        let mut activity = self.activity.get();
+        activity.poke(Instant::now());
+        self.activity.set(activity);
     }
 
     pub fn display_title(&self) -> &str {
@@ -501,6 +554,7 @@ impl Session {
         if let Some(n) = &self.notifier {
             let bytes: Vec<u8> = bytes.into();
             if !bytes.is_empty() {
+                self.poke();
                 n.notify(bytes);
             }
         }
@@ -537,6 +591,7 @@ impl Session {
             return;
         }
         self.resize_grid(columns, lines);
+        self.poke();
         if let Some(n) = &mut self.notifier {
             n.on_resize(window_size(columns, lines, cell));
         }
@@ -1065,5 +1120,23 @@ mod tests {
     fn the_shells_listed_are_those_there_each_once() {
         let listed = "# List of acceptable shells\n/bin/zsh\n\n/bin/bash\n/bin/zsh\nfish\n/opt/gone/sh\n";
         assert_eq!(listed_shells(listed, |p| p != "/opt/gone/sh"), vec!["/bin/zsh", "/bin/bash"]);
+    }
+
+    #[test]
+    fn a_program_is_at_work_while_it_prints_by_itself_and_waiting_once_quiet() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut a = Activity::default();
+        assert!(!a.is_recent(t0));
+        // A key and the echo right after it: not work.
+        a.poke(at(0));
+        a.printed(at(40));
+        assert!(!a.is_recent(at(50)));
+        // Printing on its own (a spinner, a timer): at work, until it has been quiet a while.
+        a.printed(at(1500));
+        assert!(a.is_recent(at(1600)));
+        a.printed(at(3000));
+        assert!(a.is_recent(at(5400)));
+        assert!(!a.is_recent(at(5600)));
     }
 }

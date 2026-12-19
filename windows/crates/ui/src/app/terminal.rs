@@ -821,7 +821,13 @@ impl App {
                         self.terminal_ended(id);
                     }
                 }
-                TermEvent::ClipboardLoad(..) | TermEvent::MouseCursorDirty | TermEvent::CursorBlinkingChange | TermEvent::Wakeup => {}
+                // Sent after output: what the program prints tells whether it is at work.
+                TermEvent::Wakeup => {
+                    if let Some(s) = self.terminals.session(id) {
+                        s.printed();
+                    }
+                }
+                TermEvent::ClipboardLoad(..) | TermEvent::MouseCursorDirty | TermEvent::CursorBlinkingChange => {}
             }
         }
         // Focus in and out, for programs that asked to know.

@@ -172,7 +172,7 @@ private struct TerminalHeader<Buttons: View>: View {
         HStack(spacing: 6) {
             if let session {
                 Group {
-                    if session.isBusy && !session.needsAttention {
+                    if session.isWorking && !session.needsAttention {
                         BreathingLight(color: Palette.added, ring: nil, diameter: 6)
                             .frame(width: 12, height: 12)
                             .padding(-3)
@@ -287,12 +287,13 @@ private struct TerminalTabRow: View {
         HStack(spacing: 8) {
             icon(project)
                 .overlay(alignment: .bottomTrailing) {
-                    if session.isBusy && !session.needsAttention {
-                        // Running something: a green light that breathes slowly, at the mark's corner.
+                    if session.isWorking && !session.needsAttention {
+                        // At work: a green light that breathes slowly, at the mark's corner.
                         BreathingLight(color: Palette.added, ring: Palette.panel, diameter: 8)
                             .frame(width: 16, height: 16)
                             .offset(x: 6.5, y: 6.5)
-                    } else if compact || session.needsAttention {
+                    } else if compact || session.needsAttention || session.isBusy {
+                        // Running but quiet (an agent waiting for its next task, say): the light stays still.
                         Circle()
                             .fill(Self.dotColor(session))
                             .frame(width: 7, height: 7)
@@ -370,7 +371,7 @@ private struct TerminalTabRow: View {
     }
 }
 
-/// A light that breathes slowly: a terminal tab running something. Core Animation draws and animates it, so it costs
+/// A light that breathes slowly: a terminal tab whose program is at work. Core Animation draws and animates it, so it costs
 /// the app nothing between frames; with Reduce Motion on it stays lit.
 struct BreathingLight: NSViewRepresentable {
     var color: NSColor

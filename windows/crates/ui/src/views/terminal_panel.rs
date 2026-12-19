@@ -248,7 +248,7 @@ struct TabRow {
     name: String,
     detail: String,
     dot: Color,
-    /// Running something, and not waiting on you: its light breathes.
+    /// At work (running something that prints by itself), and not waiting on you: its light breathes.
     breathes: bool,
     icon: Option<(crate::paint::ImageSource, Size)>,
     avatar_name: String,
@@ -281,7 +281,7 @@ fn tab_list(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect,
                 name,
                 detail,
                 dot,
-                breathes: s.is_busy && !s.needs_attention,
+                breathes: s.is_working() && !s.needs_attention,
                 icon: project.and_then(|p| p.icon.clone()),
                 avatar_name: project.map(|p| p.name.clone()).unwrap_or_default(),
             })
@@ -336,8 +336,8 @@ fn tab_row(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, rect: Rect, 
             ui.icon(Icon::Folder, mark.inset(t.s(4.0)), t.text2);
         }
     }
-    // The tab's state, at the mark's corner: running something (a green light that breathes slowly), or rang while
-    // out of sight.
+    // The tab's state, at the mark's corner: running something (green; a light that breathes slowly while the program
+    // is at work), or rang while out of sight.
     let d = t.s(if row.breathes { 8.0 } else { 7.0 });
     let dot_c = Point::new(mark.right() - d * 0.3, mark.bottom() - d * 0.3);
     ui.painter.fill_ellipse(dot_c, d / 2.0 + 1.5, d / 2.0 + 1.5, if selected { t.selection } else { t.panel });
@@ -450,7 +450,7 @@ fn pane_header(app: &mut App, ui: &mut Ui, platform: &mut dyn Platform, header: 
     }
     let r = ui.interact(hid, header);
     let Some(s) = app.terminals.session(id) else { return };
-    let breathes = s.is_busy && !s.needs_attention;
+    let breathes = s.is_working() && !s.needs_attention;
     let dot = if s.needs_attention {
         orange(ui)
     } else if s.is_busy {

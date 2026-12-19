@@ -548,6 +548,30 @@ struct TerminalStart {
 /// One terminal tab: a shell running in a project directory (or, for a tab of no project, the home folder), and the
 /// view that shows it. The view lives here, not in SwiftUI, so switching tabs or projects, or hiding the panel, never
 /// restarts a shell.
+/// Whether a program is at work, told from what it prints: an agent waiting for its next task keeps running, but goes
+/// quiet.
+struct TerminalActivity {
+    /// Quiet this long, a program is waiting rather than at work.
+    static let quiet: TimeInterval = 2.5
+    /// Output this soon after a key, a resize or a focus report is the program answering it (an echo, a redraw).
+    static let echo: TimeInterval = 1
+    private var lastPoke = -TimeInterval.infinity
+    private var lastPrinted = -TimeInterval.infinity
+
+    /// Something was sent to the program, or its screen changed size.
+    mutating func poke(at time: TimeInterval) { lastPoke = time }
+
+    /// The program printed something. True when that counts as work.
+    @discardableResult
+    mutating func printed(at time: TimeInterval) -> Bool {
+        guard time - lastPoke >= Self.echo else { return false }
+        lastPrinted = time
+        return true
+    }
+
+    func isRecent(at time: TimeInterval) -> Bool { time - lastPrinted < Self.quiet }
+}
+
 @MainActor
 @Observable
 final class TerminalSession: Identifiable {
@@ -562,6 +586,8 @@ final class TerminalSession: Identifiable {
     var processName: String
     /// Something other than the shell is in the foreground.
     var isBusy = false
+    /// What runs in the foreground printed something of its own lately: at work, not waiting for you.
+    var isWorking = false
     /// The terminal rang its bell while it was not being looked at.
     var needsAttention = false
 
@@ -574,6 +600,7 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var exitSource: DispatchSourceProcess?
     @ObservationIgnored private var pty: PTYProcess?
     @ObservationIgnored private var startedAt = Date.distantPast
+    @ObservationIgnored private var activity = TerminalActivity()
     @ObservationIgnored private let start: TerminalStart?
     /// The shell it runs on this Mac (#92).
     @ObservationIgnored let launch: Shell.Launch
@@ -589,9 +616,14 @@ final class TerminalSession: Identifiable {
         view.enableFileDrops()
         view.useOverlayScroller()
         view.onBell = { [weak self] in self?.rang() }
-        view.onInput = { [weak self] bytes in self?.pty?.write(bytes) }
+        view.onInput = { [weak self] bytes in
+            guard let self else { return }
+            self.activity.poke(at: ProcessInfo.processInfo.systemUptime)
+            self.pty?.write(bytes)
+        }
         view.onResize = { [weak self] in
             guard let self, let pty = self.pty else { return }
+            self.activity.poke(at: ProcessInfo.processInfo.systemUptime)
             pty.resize(self.view.windowSize)
         }
         view.onTitle = { [weak self] title in
@@ -656,7 +688,10 @@ final class TerminalSession: Identifiable {
             couldNotStart()
             return
         }
-        pty.onData = { [weak view] bytes in view?.feed(byteArray: bytes) }
+        pty.onData = { [weak self, weak view] bytes in
+            view?.feed(byteArray: bytes)
+            self?.printed()
+        }
         self.pty = pty
         startedAt = Date()
         // The pane closes when the shell exits, whatever it leaves running on the terminal behind it.
@@ -705,7 +740,13 @@ final class TerminalSession: Identifiable {
         view.needsDisplay = true
     }
 
-    /// Refreshes `processName` and `isBusy` from the terminal's foreground process group.
+    /// Output arrived, on the main thread.
+    private func printed() {
+        guard activity.printed(at: ProcessInfo.processInfo.systemUptime), isBusy, !isWorking else { return }
+        isWorking = true
+    }
+
+    /// Refreshes `processName`, `isBusy` and `isWorking` from the terminal's foreground process group and its output.
     func pollForeground() {
         view.refreshScroller()
         guard !hasEnded, let pty, let foreground = pty.foregroundGroup else { return }
@@ -715,6 +756,8 @@ final class TerminalSession: Identifiable {
         var name = length > 0 ? String(cString: buffer) : launch.name
         if name.hasPrefix("-") { name.removeFirst() }
         if busy != isBusy { isBusy = busy }
+        let working = busy && activity.isRecent(at: ProcessInfo.processInfo.systemUptime)
+        if working != isWorking { isWorking = working }
         if name != processName { processName = name }
     }
 
